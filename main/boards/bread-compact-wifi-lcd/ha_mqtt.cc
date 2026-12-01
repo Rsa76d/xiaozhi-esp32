@@ -1,0 +1,346 @@
+// rsa: Home Assistant device over MQTT discovery for the XiaoZhi speaker.
+#include "ha_mqtt.h"
+
+#include "application.h"
+#include "board.h"
+#include "settings.h"
+#include "system_info.h"
+
+#include <cJSON.h>
+#include <esp_app_desc.h>
+#include <esp_log.h>
+#include <freertos/task.h>
+
+#include <algorithm>
+#include <cstdlib>
+
+#define TAG "HaMqtt"
+
+namespace {
+
+const char* StateName(DeviceState s) {
+    switch (s) {
+        case kDeviceStateStarting: return "starting";
+        case kDeviceStateWifiConfiguring: return "wifi_config";
+        case kDeviceStateIdle: return "idle";
+        case kDeviceStateConnecting: return "connecting";
+        case kDeviceStateListening: return "listening";
+        case kDeviceStateSpeaking: return "speaking";
+        case kDeviceStateNotifying: return "notifying";
+        case kDeviceStateUpgrading: return "upgrading";
+        case kDeviceStateActivating: return "activating";
+        case kDeviceStateAudioTesting: return "audio_testing";
+        case kDeviceStateFatalError: return "error";
+        default: return "unknown";
+    }
+}
+
+// HA keeps sensor states up to 255 chars; cut on a UTF-8 boundary.
+std::string Clip(const std::string& s, size_t max_bytes = 250) {
+    if (s.size() <= max_bytes) {
+        return s;
+    }
+    size_t n = max_bytes;
+    while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) {
+        n--;
+    }
+    return s.substr(0, n) + "…";
+}
+
+std::string ToString(cJSON* json) {
+    char* str = cJSON_PrintUnformatted(json);
+    std::string out = str ? str : "";
+    cJSON_free(str);
+    cJSON_Delete(json);
+    return out;
+}
+
+}  // namespace
+
+void HaMqtt::Start() {
+    if (started_) {
+        return;
+    }
+    started_ = true;
+    lock_ = xSemaphoreCreateMutex();
+    auto mac = SystemInfo::GetMacAddress();
+    mac.erase(std::remove(mac.begin(), mac.end(), ':'), mac.end());
+    std::transform(mac.begin(), mac.end(), mac.begin(), ::tolower);
+    auto suffix = mac.size() > 6 ? mac.substr(mac.size() - 6) : mac;
+    id_ = "xiaozhi_" + suffix;
+    base_ = "xiaozhi/" + suffix;
+    xTaskCreate(TaskEntry, "ha_mqtt", 6144, this, 2, nullptr);
+}
+
+void HaMqtt::OnChat(const char* role, const char* content) {
+    if (!started_ || role == nullptr || content == nullptr || content[0] == '\0') {
+        return;
+    }
+    bool is_user = strcmp(role, "user") == 0;
+    bool is_assistant = strcmp(role, "assistant") == 0;
+    if (!is_user && !is_assistant) {
+        return;
+    }
+    xSemaphoreTake(lock_, portMAX_DELAY);
+    if (is_user) {
+        pending_user_ = Clip(content);
+        user_dirty_ = true;
+    } else {
+        pending_assistant_ = Clip(content);
+        assistant_dirty_ = true;
+    }
+    xSemaphoreGive(lock_);
+}
+
+void HaMqtt::TaskEntry(void* arg) {
+    static_cast<HaMqtt*>(arg)->Run();
+    vTaskDelete(nullptr);
+}
+
+void HaMqtt::Pub(const std::string& sub_topic, const std::string& payload) {
+    if (mqtt_ && mqtt_->IsConnected()) {
+        mqtt_->Publish(base_ + "/" + sub_topic, payload);
+    }
+}
+
+bool HaMqtt::Connect() {
+    Settings settings("ha_mqtt", false);
+    if (!settings.GetBool("enabled", false)) {
+        return false;
+    }
+    auto host = settings.GetString("host");
+    if (host.empty()) {
+        return false;
+    }
+    int port = settings.GetInt("port", 1883);
+    auto user = settings.GetString("user");
+    auto password = settings.GetString("password");
+
+    auto network = Board::GetInstance().GetNetwork();
+    if (network == nullptr) {
+        return false;
+    }
+    mqtt_ = network->CreateMqtt(1);
+    mqtt_->SetKeepAlive(60);
+    mqtt_->OnConnected([this]() { rediscover_ = true; });
+    mqtt_->OnMessage([this](const std::string& topic, const std::string& payload) {
+        HandleMessage(topic, payload);
+    });
+    ESP_LOGI(TAG, "Connecting to %s:%d as %s", host.c_str(), port, id_.c_str());
+    auto result = mqtt_->Connect(host, port, id_, user, password);
+    if (!result) {
+        ESP_LOGW(TAG, "MQTT connect failed");
+        mqtt_.reset();
+        return false;
+    }
+    mqtt_->Subscribe(base_ + "/volume/set");
+    mqtt_->Subscribe(base_ + "/brightness/set");
+    mqtt_->Subscribe(base_ + "/wake/press");
+    mqtt_->Subscribe("homeassistant/status");
+    rediscover_ = true;
+    return true;
+}
+
+void HaMqtt::HandleMessage(const std::string& topic, const std::string& payload) {
+    auto& app = Application::GetInstance();
+    if (topic == "homeassistant/status") {
+        if (payload == "online") {
+            rediscover_ = true;
+        }
+        return;
+    }
+    if (topic == base_ + "/volume/set") {
+        int v = std::clamp(atoi(payload.c_str()), 0, 100);
+        app.Schedule([v]() {
+            auto codec = Board::GetInstance().GetAudioCodec();
+            if (codec) {
+                codec->SetOutputVolume(v);
+            }
+        });
+    } else if (topic == base_ + "/brightness/set") {
+        int v = std::clamp(atoi(payload.c_str()), 0, 100);
+        app.Schedule([v]() {
+            auto backlight = Board::GetInstance().GetBacklight();
+            if (backlight) {
+                backlight->SetBrightness(v, true);
+            }
+        });
+    } else if (topic == base_ + "/wake/press") {
+        app.Schedule([]() {
+            auto& a = Application::GetInstance();
+            if (a.GetDeviceState() == kDeviceStateIdle) {
+                a.ToggleChatState();
+            }
+        });
+    }
+}
+
+void HaMqtt::PublishDiscovery() {
+    auto device = [this]() {
+        cJSON* dev = cJSON_CreateObject();
+        cJSON* ids = cJSON_CreateArray();
+        cJSON_AddItemToArray(ids, cJSON_CreateString(id_.c_str()));
+        cJSON_AddItemToObject(dev, "identifiers", ids);
+        cJSON_AddStringToObject(dev, "name", "XiaoZhi Robik");
+        cJSON_AddStringToObject(dev, "manufacturer", "Rsa76d");
+        cJSON_AddStringToObject(dev, "model", "XiaoZhi ESP32-S3");
+        cJSON_AddStringToObject(dev, "sw_version", esp_app_get_description()->version);
+        return dev;
+    };
+    auto entity = [&](const char* component, const char* object_id, const char* name,
+                      const char* icon) {
+        cJSON* c = cJSON_CreateObject();
+        cJSON_AddStringToObject(c, "name", name);
+        cJSON_AddStringToObject(c, "unique_id", (id_ + "_" + object_id).c_str());
+        cJSON_AddStringToObject(c, "object_id", (id_ + "_" + object_id).c_str());
+        cJSON_AddStringToObject(c, "availability_topic", (base_ + "/status").c_str());
+        if (icon) {
+            cJSON_AddStringToObject(c, "icon", icon);
+        }
+        cJSON_AddItemToObject(c, "device", device());
+        (void)component;
+        return c;
+    };
+    auto send = [&](const char* component, const char* object_id, cJSON* c) {
+        std::string topic = std::string("homeassistant/") + component + "/" + id_ + "/" +
+                            object_id + "/config";
+        mqtt_->Publish(topic, ToString(c));
+    };
+
+    cJSON* c = entity("sensor", "state", "State", "mdi:account-voice");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/state").c_str());
+    send("sensor", "state", c);
+
+    c = entity("number", "volume", "Volume", "mdi:volume-high");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/volume").c_str());
+    cJSON_AddStringToObject(c, "command_topic", (base_ + "/volume/set").c_str());
+    cJSON_AddNumberToObject(c, "min", 0);
+    cJSON_AddNumberToObject(c, "max", 100);
+    cJSON_AddStringToObject(c, "mode", "slider");
+    cJSON_AddStringToObject(c, "unit_of_measurement", "%");
+    send("number", "volume", c);
+
+    c = entity("number", "brightness", "Screen brightness", "mdi:brightness-6");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/brightness").c_str());
+    cJSON_AddStringToObject(c, "command_topic", (base_ + "/brightness/set").c_str());
+    cJSON_AddNumberToObject(c, "min", 0);
+    cJSON_AddNumberToObject(c, "max", 100);
+    cJSON_AddStringToObject(c, "mode", "slider");
+    cJSON_AddStringToObject(c, "unit_of_measurement", "%");
+    send("number", "brightness", c);
+
+    c = entity("button", "wake", "Wake up", "mdi:microphone");
+    cJSON_AddStringToObject(c, "command_topic", (base_ + "/wake/press").c_str());
+    send("button", "wake", c);
+
+    c = entity("sensor", "last_user", "Last phrase (user)", "mdi:account");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/user").c_str());
+    send("sensor", "last_user", c);
+
+    c = entity("sensor", "last_assistant", "Last phrase (assistant)", "mdi:robot");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/assistant").c_str());
+    send("sensor", "last_assistant", c);
+}
+
+void HaMqtt::PublishAll() {
+    auto& board = Board::GetInstance();
+    Pub("status", "online");
+    Pub("state", StateName(Application::GetInstance().GetDeviceState()));
+    if (auto codec = board.GetAudioCodec()) {
+        Pub("volume", std::to_string(codec->output_volume()));
+    }
+    if (auto backlight = board.GetBacklight()) {
+        Pub("brightness", std::to_string(backlight->brightness()));
+    }
+}
+
+void HaMqtt::Run() {
+    auto& app = Application::GetInstance();
+    // Wait until the device has been online at least once (Wi-Fi up, activated).
+    while (app.GetDeviceState() != kDeviceStateIdle) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+
+    DeviceState last_state = kDeviceStateUnknown;
+    int last_volume = -1;
+    int last_brightness = -1;
+    int tick = 0;
+    int retry_wait = 0;
+
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(500));
+        tick++;
+
+        if (!mqtt_ || !mqtt_->IsConnected()) {
+            if (retry_wait > 0) {
+                retry_wait--;
+                continue;
+            }
+            mqtt_.reset();
+            if (!Connect()) {
+                retry_wait = 60;  // 30 s
+                continue;
+            }
+            last_state = kDeviceStateUnknown;
+            last_volume = -1;
+            last_brightness = -1;
+        }
+
+        if (rediscover_) {
+            rediscover_ = false;
+            PublishDiscovery();
+            vTaskDelay(pdMS_TO_TICKS(500));
+            PublishAll();
+            xSemaphoreTake(lock_, portMAX_DELAY);
+            user_dirty_ = !pending_user_.empty();
+            assistant_dirty_ = !pending_assistant_.empty();
+            xSemaphoreGive(lock_);
+        }
+
+        auto state = app.GetDeviceState();
+        if (state != last_state) {
+            last_state = state;
+            Pub("state", StateName(state));
+        }
+        auto& board = Board::GetInstance();
+        if (auto codec = board.GetAudioCodec()) {
+            int v = codec->output_volume();
+            if (v != last_volume) {
+                last_volume = v;
+                Pub("volume", std::to_string(v));
+            }
+        }
+        if (auto backlight = board.GetBacklight()) {
+            int b = backlight->brightness();
+            if (b != last_brightness) {
+                last_brightness = b;
+                Pub("brightness", std::to_string(b));
+            }
+        }
+
+        std::string user, assistant;
+        bool send_user = false, send_assistant = false;
+        xSemaphoreTake(lock_, portMAX_DELAY);
+        if (user_dirty_) {
+            user = pending_user_;
+            send_user = true;
+            user_dirty_ = false;
+        }
+        if (assistant_dirty_) {
+            assistant = pending_assistant_;
+            send_assistant = true;
+            assistant_dirty_ = false;
+        }
+        xSemaphoreGive(lock_);
+        if (send_user) {
+            Pub("user", user);
+        }
+        if (send_assistant) {
+            Pub("assistant", assistant);
+        }
+
+        if (tick % 120 == 0) {  // heartbeat every 60 s
+            Pub("status", "online");
+        }
+    }
+}

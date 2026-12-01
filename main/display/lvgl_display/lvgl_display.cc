@@ -219,11 +219,12 @@ void LvglDisplay::UpdateStatusBar(bool update_all) {
         time_t now = time(NULL);
         struct tm* tm_now = localtime(&now);
         if (tm_now->tm_year >= 2025 - 1900) {
-            int cur_min = tm_now->tm_hour * 60 + tm_now->tm_min;
-            if (update_all || cur_min != last_displayed_clock_min_) {
-                last_displayed_clock_min_ = cur_min;
-                char time_str[16];
-                strftime(time_str, sizeof(time_str), "%H:%M", tm_now);
+            // rsa: HH:MM:SS DD/MM/YYYY, refreshed every second
+            int cur_sec = (tm_now->tm_hour * 60 + tm_now->tm_min) * 60 + tm_now->tm_sec;
+            if (update_all || cur_sec != last_displayed_clock_min_) {
+                last_displayed_clock_min_ = cur_sec;
+                char time_str[32];
+                strftime(time_str, sizeof(time_str), "%H:%M:%S %d/%m/%Y", tm_now);
                 SetStatus(time_str);
             }
         } else {

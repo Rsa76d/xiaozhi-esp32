@@ -485,9 +485,97 @@ SaveResult SaveSleep(const Values& submitted) {
     }
     return StorageError(result);
 }
+// rsa: Home Assistant MQTT bridge settings (namespace "ha_mqtt")
+constexpr char kMqttPasswordPlaceholder[] = "••••••••";
+constexpr Translation kHaMqttTranslations[] = {
+    {"uk-UA", "title", "Home Assistant (MQTT)"},
+    {"uk-UA", "help", "Підключення колонки до брокера MQTT, щоб вона з'явилася в Home Assistant як пристрій."},
+    {"uk-UA", "enabled.label", "Увімкнути"},
+    {"uk-UA", "host.label", "Адреса брокера (IP або ім'я)"},
+    {"uk-UA", "port.label", "Порт"},
+    {"uk-UA", "user.label", "Користувач"},
+    {"uk-UA", "password.label", "Пароль"},
+    {"uk-UA", "host.invalid", "Вкажіть адресу брокера."},
+    {"ru-RU", "title", "Home Assistant (MQTT)"},
+    {"ru-RU", "enabled.label", "Включить"},
+    {"ru-RU", "host.label", "Адрес брокера (IP или имя)"},
+    {"ru-RU", "port.label", "Порт"},
+    {"ru-RU", "user.label", "Пользователь"},
+    {"ru-RU", "password.label", "Пароль"},
+    {"ru-RU", "host.invalid", "Укажите адрес брокера."},
+};
+
+Values LoadHaMqtt() {
+    Settings settings("ha_mqtt", false);
+    const bool has_password = !settings.GetString("password").empty();
+    return {{"enabled", settings.GetBool("enabled", false)},
+            {"host", settings.GetString("host")},
+            {"port", settings.GetInt("port", 1883)},
+            {"user", settings.GetString("user")},
+            {"password", std::string(has_password ? kMqttPasswordPlaceholder : "")}};
+}
+
+SaveResult SaveHaMqtt(const Values& submitted) {
+    auto values = LoadHaMqtt();
+    for (const auto& [key, value] : submitted) {
+        values[key] = value;
+    }
+    const bool enabled = std::get<bool>(values.at("enabled"));
+    const auto host = std::get_if<std::string>(&values.at("host"));
+    if (enabled && (host == nullptr || host->empty())) {
+        return {"host", "Enter the broker address.", "host.invalid"};
+    }
+    Settings settings("ha_mqtt", true);
+    settings.SetBool("enabled", enabled);
+    if (host) {
+        settings.SetString("host", *host);
+    }
+    if (const auto port = std::get_if<int32_t>(&values.at("port"))) {
+        settings.SetInt("port", *port);
+    }
+    if (const auto user = std::get_if<std::string>(&values.at("user"))) {
+        settings.SetString("user", *user);
+    }
+    if (auto it = submitted.find("password"); it != submitted.end()) {
+        if (const auto pw = std::get_if<std::string>(&it->second)) {
+            if (*pw != kMqttPasswordPlaceholder) {
+                settings.SetString("password", *pw);
+            }
+        }
+    }
+    return {};
+}
+__attribute__((noinline)) wifi_config::Group MakeHaMqttGroup() {
+    using namespace wifi_config;
+    return {.id = "ha_mqtt",
+         .title = "Home Assistant (MQTT)",
+         .help = "Connect to an MQTT broker so this device appears in Home Assistant.",
+         .fields = {
+             {.id = "enabled", .type = FieldType::Boolean, .label = "Enable"},
+             {.id = "host", .label = "Broker address (IP or host)", .max_length = 64, .enabled_by = "enabled"},
+             {.id = "port", .type = FieldType::Integer, .label = "Port", .min = 1, .max = 65535,
+              .enabled_by = "enabled"},
+             {.id = "user", .label = "Username", .max_length = 64, .enabled_by = "enabled"},
+             {.id = "password", .label = "Password", .max_length = 64, .enabled_by = "enabled",
+              .clearable = true},
+         },
+         .translations = kHaMqttTranslations,
+         .load = LoadHaMqtt,
+         .save = SaveHaMqtt};
+}
+
 }  // namespace
 
+std::vector<wifi_config::Group> MakeBaseGroups();
+
 std::vector<wifi_config::Group> MakeXiaozhiPortalSettings() {
+    using namespace wifi_config;
+    auto groups = MakeBaseGroups();
+    groups.push_back(MakeHaMqttGroup());
+    return groups;
+}
+
+__attribute__((noinline)) std::vector<wifi_config::Group> MakeBaseGroups() {
     using namespace wifi_config;
     return {
         {.id = "ota",

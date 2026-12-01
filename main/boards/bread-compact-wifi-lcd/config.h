@@ -165,11 +165,12 @@
 
 #ifdef CONFIG_LCD_ST7735_128X160
 #define LCD_TYPE_ST7789_SERIAL
-#define DISPLAY_WIDTH   128
-#define DISPLAY_HEIGHT  160
+// rsa: landscape 160x128 (rotated 90 deg)
+#define DISPLAY_WIDTH   160
+#define DISPLAY_HEIGHT  128
 #define DISPLAY_MIRROR_X true
-#define DISPLAY_MIRROR_Y true
-#define DISPLAY_SWAP_XY false
+#define DISPLAY_MIRROR_Y false
+#define DISPLAY_SWAP_XY true
 #define DISPLAY_INVERT_COLOR    false
 #define DISPLAY_RGB_ORDER  LCD_RGB_ELEMENT_ORDER_RGB
 #define DISPLAY_OFFSET_X  0

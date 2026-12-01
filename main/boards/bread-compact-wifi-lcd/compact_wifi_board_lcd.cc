@@ -8,6 +8,16 @@
 #include "mcp_server.h"
 #include "lamp_controller.h"
 #include "led/single_led.h"
+#include "power_save_timer.h"
+#include "ha_mqtt.h"
+#include "meadow_bg.h"
+
+LV_FONT_DECLARE(font_noto_sans_basic_14_1);
+#include "lvgl_theme.h"
+#include "lvgl_image.h"
+#include <ctime>
+#include <cstring>
+#include <esp_timer.h>
 
 #include <esp_log.h>
 #include <driver/i2c_master.h>
@@ -59,11 +69,107 @@ static const gc9a01_lcd_init_cmd_t gc9107_lcd_init_cmds[] = {
  
 #define TAG "CompactWifiBoardLCD"
 
+// rsa: wraps a const RGB565 array as an LVGL image (no copy, no free)
+class StaticRgb565Image : public LvglImage {
+public:
+    StaticRgb565Image(const uint8_t* data, int w, int h) {
+        memset(&dsc_, 0, sizeof(dsc_));
+        dsc_.header.magic = LV_IMAGE_HEADER_MAGIC;
+        dsc_.header.cf = LV_COLOR_FORMAT_RGB565;
+        dsc_.header.w = w;
+        dsc_.header.h = h;
+        dsc_.header.stride = w * 2;
+        dsc_.data_size = w * h * 2;
+        dsc_.data = data;
+    }
+    const lv_img_dsc_t* image_dsc() const override { return &dsc_; }
+private:
+    lv_img_dsc_t dsc_;
+};
+
+// rsa: forwards chat lines to Home Assistant (MQTT) in addition to showing them
+class HaSpiLcdDisplay : public SpiLcdDisplay {
+public:
+    using SpiLcdDisplay::SpiLcdDisplay;
+    // rsa: smaller font and wider status line so "HH:MM:SS DD/MM/YYYY" fits next to the Wi-Fi icon
+    void SetupUI() override {
+        SpiLcdDisplay::SetupUI();
+        DisplayLockGuard lock(this);
+        if (status_label_) {
+            lv_obj_set_style_text_font(status_label_, &font_noto_sans_basic_14_1, 0);
+            lv_obj_set_width(status_label_, LV_HOR_RES - 20);
+            lv_obj_align(status_label_, LV_ALIGN_CENTER, 9, 0);
+        }
+    }
+    void SetChatMessage(const char* role, const char* content) override {
+        SpiLcdDisplay::SetChatMessage(role, content);
+        HaMqtt::GetInstance().OnChat(role, content);
+    }
+};
+
 class CompactWifiBoardLCD : public WifiBoard {
 private:
  
     Button boot_button_;
     LcdDisplay* display_;
+    PowerSaveTimer* power_save_timer_ = nullptr;
+    esp_timer_handle_t day_night_timer_ = nullptr;
+    bool bg_applied_ = false;
+
+    // rsa: meadow background, light theme by day (07-20), dark theme by night
+    void InitializeMeadowBackground() {
+        auto& tm = LvglThemeManager::GetInstance();
+        auto day = std::make_shared<StaticRgb565Image>(kBgDay, 160, 128);
+        auto night = std::make_shared<StaticRgb565Image>(kBgNight, 160, 128);
+        if (auto t = tm.GetTheme("light")) t->set_background_image(day);
+        if (auto t = tm.GetTheme("dark")) t->set_background_image(night);
+        // NOTE: do not call SetTheme() here - the UI is not set up yet (v9 crash).
+
+        esp_timer_create_args_t args = {};
+        args.callback = [](void* arg) {
+            auto self = static_cast<CompactWifiBoardLCD*>(arg);
+            time_t now = time(nullptr);
+            struct tm lt;
+            localtime_r(&now, &lt);
+            if (lt.tm_year < 2025 - 1900) {
+                return;  // time not synced yet
+            }
+            const bool is_day = lt.tm_hour >= 7 && lt.tm_hour < 20;
+            const char* want = is_day ? "light" : "dark";
+            auto current = self->display_->GetTheme();
+            if (self->bg_applied_ && current && current->name() == want) {
+                return;
+            }
+            self->bg_applied_ = true;
+            Application::GetInstance().Schedule([self, want]() {
+                auto theme = LvglThemeManager::GetInstance().GetTheme(want);
+                if (theme) {
+                    self->display_->SetTheme(theme);
+                }
+            });
+        };
+        args.arg = this;
+        args.name = "day_night";
+        esp_timer_create(&args, &day_night_timer_);
+        esp_timer_start_periodic(day_night_timer_, 10 * 1000 * 1000);
+    }
+
+    // rsa: screen dims after 30 s idle, backlight off after 120 s idle
+    void InitializePowerSaveTimer() {
+        power_save_timer_ = new PowerSaveTimer(-1, 30, 120);
+        power_save_timer_->OnEnterSleepMode([this]() {
+            GetDisplay()->SetPowerSaveMode(true);
+            GetBacklight()->SetBrightness(10);
+        });
+        power_save_timer_->OnExitSleepMode([this]() {
+            GetDisplay()->SetPowerSaveMode(false);
+            GetBacklight()->RestoreBrightness();
+        });
+        power_save_timer_->OnShutdownRequest([this]() {
+            GetBacklight()->SetBrightness(0);
+        });
+        power_save_timer_->SetEnabled(true);
+    }
 
     void InitializeSpi() {
         spi_bus_config_t buscfg = {};
@@ -118,18 +224,28 @@ private:
 #ifdef  LCD_TYPE_GC9A01_SERIAL
         panel_config.vendor_config = &gc9107_vendor_config;
 #endif
-        display_ = new SpiLcdDisplay(panel_io, panel,
+        display_ = new HaSpiLcdDisplay(panel_io, panel,
                                     DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
     }
 
     void InitializeButtons() {
         boot_button_.OnClick([this]() {
+            if (power_save_timer_) {
+                power_save_timer_->WakeUp();
+            }
             auto& app = Application::GetInstance();
             if (app.GetDeviceState() == kDeviceStateStarting) {
                 EnterWifiConfigMode();
                 return;
             }
             app.ToggleChatState();
+        });
+        // rsa: long press BOOT (~2 s) at any time -> Wi-Fi / settings portal
+        boot_button_.OnLongPress([this]() {
+            if (power_save_timer_) {
+                power_save_timer_->WakeUp();
+            }
+            EnterWifiConfigMode();
         });
     }
 
@@ -147,8 +263,18 @@ public:
         InitializeTools();
         if (DISPLAY_BACKLIGHT_PIN != GPIO_NUM_NC) {
             GetBacklight()->RestoreBrightness();
+            InitializePowerSaveTimer();
         }
+        InitializeMeadowBackground();
+        HaMqtt::GetInstance().Start();
         
+    }
+
+    virtual void SetPowerSaveLevel(PowerSaveLevel level) override {
+        if (level != PowerSaveLevel::LOW_POWER && power_save_timer_) {
+            power_save_timer_->WakeUp();
+        }
+        WifiBoard::SetPowerSaveLevel(level);
     }
 
     virtual Led* GetLed() override {

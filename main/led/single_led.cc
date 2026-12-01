@@ -4,9 +4,9 @@
 
 #define TAG "SingleLed"
 
-#define DEFAULT_BRIGHTNESS 4
-#define HIGH_BRIGHTNESS 16
-#define LOW_BRIGHTNESS 2
+#define DEFAULT_BRIGHTNESS 32
+#define HIGH_BRIGHTNESS 64
+#define LOW_BRIGHTNESS 8
 
 #define BLINK_INFINITE -1
 
