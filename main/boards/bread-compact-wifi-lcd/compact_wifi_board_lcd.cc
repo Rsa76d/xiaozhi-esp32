@@ -100,6 +100,19 @@ public:
             lv_obj_set_width(status_label_, LV_HOR_RES - 20);
             lv_obj_align(status_label_, LV_ALIGN_CENTER, 9, 0);
         }
+        ApplyLowCostStyle();
+    }
+    // rsa v13: cheaper rendering over the background image - opaque bars and
+    // no endless subtitle scroll animation (audio was stuttering while speaking)
+    void SetTheme(Theme* theme) override {
+        SpiLcdDisplay::SetTheme(theme);
+        ApplyLowCostStyle();
+    }
+    void ApplyLowCostStyle() {
+        DisplayLockGuard lock(this);
+        if (top_bar_) lv_obj_set_style_bg_opa(top_bar_, LV_OPA_COVER, 0);
+        if (bottom_bar_) lv_obj_set_style_bg_opa(bottom_bar_, LV_OPA_COVER, 0);
+        if (chat_message_label_) lv_label_set_long_mode(chat_message_label_, LV_LABEL_LONG_DOT);
     }
     void SetChatMessage(const char* role, const char* content) override {
         SpiLcdDisplay::SetChatMessage(role, content);
