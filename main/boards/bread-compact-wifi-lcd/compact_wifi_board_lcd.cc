@@ -14,6 +14,7 @@
 #include "rsa_lcd.h"
 #include "rsa_prefs.h"
 #include "rsa_web.h"
+#include "rsa_static_ip.h"
 #include "meadow_bg.h"
 
 LV_FONT_DECLARE(font_noto_sans_basic_14_1);
@@ -369,6 +370,7 @@ public:
         boot_button_(BOOT_BUTTON_GPIO) {
         RsaWeb::InstallLogHook();
         RsaPrefs::Load();
+        RsaStaticIp::Install();
         InitializeSpi();
         InitializeLcdDisplay();
         InitializeButtons();

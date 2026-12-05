@@ -59,6 +59,15 @@ progress{width:100%}
 <div class="row"><label>Пароль MQTT</label><input type="password" id="m_pass" placeholder="без змін"></div>
 <div class="btns"><button onclick="saveMqtt()">Зберегти (потрібен пароль адміна)</button></div></section>
 
+<section><h2>Мережа</h2>
+<div class="row"><label>Статична IP</label><input type="checkbox" id="n_en"></div>
+<div class="row"><label>IP-адреса</label><input type="text" id="n_ip" placeholder="192.168.0.112"></div>
+<div class="row"><label>Маска</label><input type="text" id="n_mask"></div>
+<div class="row"><label>Шлюз</label><input type="text" id="n_gw" placeholder="192.168.0.1"></div>
+<div class="row"><label>DNS</label><input type="text" id="n_dns" placeholder="= шлюз"></div>
+<div class="note">Якщо помилитися з адресою — довге натискання BOOT відкриє точку доступу, там є ті ж поля.</div>
+<div class="btns"><button onclick="saveNet()">Зберегти (потрібен пароль адміна)</button></div></section>
+
 <section><h2>Оновлення прошивки</h2>
 <div class="row"><input type="file" id="fw" accept=".bin"></div>
 <progress id="pr" value="0" max="100" style="display:none"></progress>
@@ -93,7 +102,8 @@ async function poll(){try{const s=await (await fetch('/api/status')).json();
  document.querySelectorAll('input[data-k]').forEach(el=>{const k=el.dataset.k;if(s[k]===undefined){el.parentElement.style.display='none';return}
   if(!busy[k]||Date.now()-busy[k]>3000){el.value=s[k];el.nextElementSibling.textContent=s[k]}});
  if(first){first=false;$('day_from').value=s.day_from;$('day_to').value=s.day_to;$('dim').value=s.dim_s;$('off').value=s.off_s;$('wake').value=s.wake_mode;
-  $('m_en').checked=s.mqtt_enabled;$('m_host').value=s.mqtt_host;$('m_port').value=s.mqtt_port;$('m_user').value=s.mqtt_user}
+  $('m_en').checked=s.mqtt_enabled;$('m_host').value=s.mqtt_host;$('m_port').value=s.mqtt_port;$('m_user').value=s.mqtt_user;
+  $('n_en').checked=s.sip_en;$('n_ip').value=s.sip_ip||s.ip;$('n_mask').value=s.sip_mask;$('n_gw').value=s.sip_gw;$('n_dns').value=s.sip_dns}
 }catch(e){$('state').textContent='немає зв\'язку'}}
 async function pollLog(){if(!$('lp').checked)return;try{const r=await fetch('/api/log?from='+logFrom);const t=await r.text();
  logFrom=+r.headers.get('X-Next')||logFrom;if(t){const atEnd=logEl.scrollTop+logEl.clientHeight>=logEl.scrollHeight-20;
@@ -102,6 +112,8 @@ async function savePrefs(rb){const q=['day_from','day_to','dim','off','wake'].ma
  msg(await post('/api/prefs?'+q)=='ok'?'Збережено':'Помилка');if(rb)setTimeout(()=>post('/api/reboot'),500)}
 async function saveMqtt(){const p=new URLSearchParams({enabled:$('m_en').checked?1:0,host:$('m_host').value,port:$('m_port').value,user:$('m_user').value,pass:$('m_pass').value});
  msg(await post('/api/mqtt',p.toString(),1))}
+async function saveNet(){const p=new URLSearchParams({en:$('n_en').checked?1:0,ip:$('n_ip').value,mask:$('n_mask').value,gw:$('n_gw').value,dns:$('n_dns').value});
+ msg(await post('/api/net',p.toString(),1))}
 async function chPass(){msg(await post('/api/pass','new='+encodeURIComponent($('pw2').value),1))}
 function ota(){const f=$('fw').files[0];if(!f)return msg('Оберіть файл');if(!/app/.test(f.name)&&!confirm('Назва без "app". Точно app-образ?'))return;
  const x=new XMLHttpRequest(),p=$('pr');p.style.display='block';x.open('POST','/api/ota');x.setRequestHeader('X-Pass',pw());

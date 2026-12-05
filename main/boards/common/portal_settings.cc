@@ -1,3 +1,4 @@
+#include <lwip/ip4_addr.h>
 #include "portal_settings.h"
 
 #include "mcp_tools.h"
@@ -564,6 +565,85 @@ __attribute__((noinline)) wifi_config::Group MakeHaMqttGroup() {
          .save = SaveHaMqtt};
 }
 
+// rsa: optional static IPv4 (namespace "rsa_net")
+constexpr Translation kStaticIpTranslations[] = {
+    {"uk-UA", "title", "Статична IP-адреса"},
+    {"uk-UA", "help", "Вимкніть, щоб отримувати адресу від роутера (DHCP)."},
+    {"uk-UA", "en.label", "Статична адреса"},
+    {"uk-UA", "ip.label", "IP-адреса"},
+    {"uk-UA", "mask.label", "Маска"},
+    {"uk-UA", "gw.label", "Шлюз"},
+    {"uk-UA", "dns.label", "DNS (порожньо = шлюз)"},
+    {"uk-UA", "ip.invalid", "Невірна адреса."},
+    {"ru-RU", "title", "Статический IP-адрес"},
+    {"ru-RU", "en.label", "Статический адрес"},
+    {"ru-RU", "ip.label", "IP-адрес"},
+    {"ru-RU", "mask.label", "Маска"},
+    {"ru-RU", "gw.label", "Шлюз"},
+    {"ru-RU", "dns.label", "DNS (пусто = шлюз)"},
+    {"ru-RU", "ip.invalid", "Неверный адрес."},
+};
+
+bool RsaIpValid(const std::string& s) {
+    ip4_addr_t a;
+    return !s.empty() && ip4addr_aton(s.c_str(), &a);
+}
+
+Values LoadStaticIp() {
+    Settings settings("rsa_net", false);
+    return {{"en", settings.GetBool("en", false)},
+            {"ip", settings.GetString("ip")},
+            {"mask", settings.GetString("mask", "255.255.255.0")},
+            {"gw", settings.GetString("gw")},
+            {"dns", settings.GetString("dns")}};
+}
+
+SaveResult SaveStaticIp(const Values& submitted) {
+    auto values = LoadStaticIp();
+    for (const auto& [key, value] : submitted) {
+        values[key] = value;
+    }
+    const bool en = std::get<bool>(values.at("en"));
+    auto str = [&](const char* k) {
+        auto p = std::get_if<std::string>(&values.at(k));
+        return p ? *p : std::string();
+    };
+    if (en) {
+        for (const char* k : {"ip", "mask", "gw"}) {
+            if (!RsaIpValid(str(k))) {
+                return {k, "Invalid address.", "ip.invalid"};
+            }
+        }
+        if (!str("dns").empty() && !RsaIpValid(str("dns"))) {
+            return {"dns", "Invalid address.", "ip.invalid"};
+        }
+    }
+    Settings settings("rsa_net", true);
+    settings.SetBool("en", en);
+    settings.SetString("ip", str("ip"));
+    settings.SetString("mask", str("mask"));
+    settings.SetString("gw", str("gw"));
+    settings.SetString("dns", str("dns"));
+    return {};
+}
+
+__attribute__((noinline)) wifi_config::Group MakeStaticIpGroup() {
+    using namespace wifi_config;
+    return {.id = "static_ip",
+         .title = "Static IP address",
+         .help = "Turn off to get the address from the router (DHCP).",
+         .fields = {
+             {.id = "en", .type = FieldType::Boolean, .label = "Static address"},
+             {.id = "ip", .label = "IP address", .max_length = 15, .enabled_by = "en"},
+             {.id = "mask", .label = "Netmask", .max_length = 15, .enabled_by = "en"},
+             {.id = "gw", .label = "Gateway", .max_length = 15, .enabled_by = "en"},
+             {.id = "dns", .label = "DNS (blank = gateway)", .max_length = 15, .enabled_by = "en"},
+         },
+         .translations = kStaticIpTranslations,
+         .load = LoadStaticIp,
+         .save = SaveStaticIp};
+}
+
 }  // namespace
 
 std::vector<wifi_config::Group> MakeBaseGroups();
@@ -572,6 +652,7 @@ std::vector<wifi_config::Group> MakeXiaozhiPortalSettings() {
     using namespace wifi_config;
     auto groups = MakeBaseGroups();
     groups.push_back(MakeHaMqttGroup());
+    groups.push_back(MakeStaticIpGroup());
     return groups;
 }
 

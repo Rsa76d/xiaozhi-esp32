@@ -8,6 +8,7 @@
 #include "rsa_codec.h"
 #include "rsa_lcd.h"
 #include "rsa_prefs.h"
+#include "rsa_static_ip.h"
 #include "settings.h"
 #include "wifi_board.h"
 
@@ -218,7 +219,37 @@ esp_err_t StatusGet(httpd_req_t* req) {
         cJSON_AddNumberToObject(j, "mqtt_port", m.GetInt("port", 1883));
         cJSON_AddStringToObject(j, "mqtt_user", m.GetString("user").c_str());
     }
+    {
+        Settings n("rsa_net", false);
+        cJSON_AddBoolToObject(j, "sip_en", n.GetBool("en", false));
+        cJSON_AddStringToObject(j, "sip_ip", n.GetString("ip").c_str());
+        cJSON_AddStringToObject(j, "sip_mask", n.GetString("mask", "255.255.255.0").c_str());
+        cJSON_AddStringToObject(j, "sip_gw", n.GetString("gw").c_str());
+        cJSON_AddStringToObject(j, "sip_dns", n.GetString("dns").c_str());
+    }
     return SendJson(req, j);
+}
+
+// POST /api/net (X-Pass), body: en=1&ip=..&mask=..&gw=..&dns=..
+esp_err_t NetPost(httpd_req_t* req) {
+    if (!CheckPass(req)) return ESP_OK;
+    std::string body = ReadBody(req);
+    bool en = FormValue(body, "en") == "1";
+    std::string ip = FormValue(body, "ip"), mask = FormValue(body, "mask"), gw = FormValue(body, "gw"),
+                dns = FormValue(body, "dns");
+    if (en && (!RsaStaticIp::Valid(ip) || !RsaStaticIp::Valid(mask) || !RsaStaticIp::Valid(gw) ||
+               (!dns.empty() && !RsaStaticIp::Valid(dns)))) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Невірна адреса");
+    }
+    Settings n("rsa_net", true);
+    n.SetBool("en", en);
+    n.SetString("ip", ip);
+    n.SetString("mask", mask);
+    n.SetString("gw", gw);
+    n.SetString("dns", dns);
+    httpd_resp_sendstr(req, "Збережено, перезавантаження…");
+    RebootLater();
+    return ESP_OK;
 }
 
 // POST /api/set?k=volume&v=50
@@ -448,7 +479,7 @@ void RsaWeb::Start() {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = 80;
     config.ctrl_port = 32780;
-    config.max_uri_handlers = 12;
+    config.max_uri_handlers = 14;
     config.stack_size = 6144;
     config.lru_purge_enable = true;
     config.recv_wait_timeout = 10;
@@ -464,6 +495,7 @@ void RsaWeb::Start() {
         {"/api/set", HTTP_POST, SetPost},
         {"/api/prefs", HTTP_POST, PrefsPost},
         {"/api/mqtt", HTTP_POST, MqttPost},
+        {"/api/net", HTTP_POST, NetPost},
         {"/api/pass", HTTP_POST, PassPost},
         {"/api/reboot", HTTP_POST, RebootPost},
         {"/api/portal", HTTP_POST, PortalPost},
