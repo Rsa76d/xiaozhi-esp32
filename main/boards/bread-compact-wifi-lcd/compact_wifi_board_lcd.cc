@@ -123,7 +123,6 @@ public:
     int mic_shown_ = 0;
     int spk_shown_ = 0;
     bool slow_refresh_ = false;
-    bool meters_hidden_ = false;
 
     lv_obj_t* CreateMeter(lv_obj_t* parent, lv_align_t align, int x, lv_color_t color) {
         lv_obj_t* bar = lv_bar_create(parent);
@@ -131,8 +130,10 @@ public:
         lv_obj_align(bar, align, x, 0);
         lv_bar_set_range(bar, 0, 100);
         lv_bar_set_value(bar, 0, LV_ANIM_OFF);
-        lv_obj_set_style_radius(bar, 1, LV_PART_MAIN);
-        lv_obj_set_style_radius(bar, 1, LV_PART_INDICATOR);
+        // v30: square, fully opaque bars on the screen itself -> LVGL sees they cover their
+        // area and does not re-blend the meadow image under them on every update.
+        lv_obj_set_style_radius(bar, 0, LV_PART_MAIN);
+        lv_obj_set_style_radius(bar, 0, LV_PART_INDICATOR);
         lv_obj_set_style_bg_color(bar, lv_color_hex(0x202020), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_style_bg_color(bar, color, LV_PART_INDICATOR);
@@ -142,9 +143,9 @@ public:
     }
 
     void CreateMeters() {
-        lv_obj_t* layer = lv_layer_top();
+        lv_obj_t* layer = lv_screen_active();
         mic_bar_ = CreateMeter(layer, LV_ALIGN_LEFT_MID, 2, lv_color_hex(0x30d158));
-        // v29: no speaker meter - it was hidden while speaking anyway (stutter fix)
+        spk_bar_ = CreateMeter(layer, LV_ALIGN_RIGHT_MID, -2, lv_color_hex(0x0a84ff));
         lv_timer_create([](lv_timer_t* t) {
             static_cast<HaSpiLcdDisplay*>(lv_timer_get_user_data(t))->OnMeterTick();
         }, 100, this);
@@ -156,24 +157,16 @@ public:
     }
 
     void OnMeterTick() {  // runs in the LVGL task
-        // v28: while speaking the meters are hidden and not redrawn - every redraw of them
-        // blends the meadow image from flash, which competes with audio for the cache bus.
+        // Both meters stay visible; while speaking the screen refreshes at most every 200 ms.
         const bool speaking = Application::GetInstance().GetDeviceState() == kDeviceStateSpeaking;
-        if (speaking != meters_hidden_) {
-            meters_hidden_ = speaking;
-            if (speaking) {
-                lv_obj_add_flag(mic_bar_, LV_OBJ_FLAG_HIDDEN);
-            } else {
-                lv_obj_remove_flag(mic_bar_, LV_OBJ_FLAG_HIDDEN);
-            }
+        if (speaking != slow_refresh_) {
+            slow_refresh_ = speaking;
             if (auto refr = lv_display_get_refr_timer(lv_display_get_default())) {
-                lv_timer_set_period(refr, speaking ? 500 : LV_DEF_REFR_PERIOD);
+                lv_timer_set_period(refr, speaking ? 200 : LV_DEF_REFR_PERIOD);
             }
-        }
-        if (speaking) {
-            return;
         }
         int mic = Decay(mic_shown_, RsaSimplexCodec::in_level.load(std::memory_order_relaxed));
+        int spk = Decay(spk_shown_, RsaSimplexCodec::out_level.load(std::memory_order_relaxed));
         auto state = Application::GetInstance().GetDeviceState();
         if (state != kDeviceStateSpeaking) {
             RsaSimplexCodec::out_level.store(0, std::memory_order_relaxed);
@@ -181,6 +174,10 @@ public:
         if (std::abs(mic - mic_shown_) >= 3 || (mic == 0 && mic_shown_ != 0)) {
             mic_shown_ = mic;
             lv_bar_set_value(mic_bar_, mic, LV_ANIM_OFF);
+        }
+        if (std::abs(spk - spk_shown_) >= 3 || (spk == 0 && spk_shown_ != 0)) {
+            spk_shown_ = spk;
+            lv_bar_set_value(spk_bar_, spk, LV_ANIM_OFF);
         }
     }
 
