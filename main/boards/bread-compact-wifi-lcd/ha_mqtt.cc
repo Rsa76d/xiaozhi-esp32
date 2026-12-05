@@ -10,6 +10,7 @@
 #include "rsa_lcd.h"
 #include "rsa_web.h"
 #include "rsa_prefs.h"
+#include "engines/rsa_afe_hooks.h"
 #include "display.h"
 
 #include <cJSON.h>
@@ -276,6 +277,11 @@ void HaMqtt::PublishDiscovery() {
     cJSON_AddStringToObject(c, "entity_category", "diagnostic");
     send("sensor", "firmware", c);
 
+    c = entity("sensor", "wake_engine", "Wake engine", "mdi:ear-hearing");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/wake_engine").c_str());
+    cJSON_AddStringToObject(c, "entity_category", "diagnostic");
+    send("sensor", "wake_engine", c);
+
     c = entity("sensor", "ip", "IP address", "mdi:ip-network");
     cJSON_AddStringToObject(c, "state_topic", (base_ + "/ip").c_str());
     send("sensor", "ip", c);
@@ -491,6 +497,17 @@ void HaMqtt::Run() {
                     Pub("wake_thr", std::to_string(RsaPrefs::wake_thr.load()));
                     Pub("mic_ns", RsaPrefs::mic_ns.load() ? "ON" : "OFF");
                     Pub("mic_agc", RsaPrefs::mic_agc.load() ? "ON" : "OFF");
+                }
+            }
+            if (tick % 6 == 0) {  // every ~3 s: is the wake word engine listening and alive?
+                static uint32_t last_frames = 0;
+                static std::string last_wake;
+                uint32_t f = RsaWakeStats::frames.load();
+                std::string w = !RsaWakeStats::wakenet_on.load() ? "off" : (f == last_frames ? "stalled" : "listening");
+                last_frames = f;
+                if (w != last_wake || tick == 0) {
+                    last_wake = w;
+                    Pub("wake_engine", w);
                 }
             }
             if (tick % 20 == 0) {

@@ -11,6 +11,7 @@
 #include "rsa_static_ip.h"
 #include "feat_web.h"
 #include "feat_timer.h"
+#include "engines/rsa_afe_hooks.h"
 #include "settings.h"
 #include "wifi_board.h"
 
@@ -220,6 +221,10 @@ esp_err_t StatusGet(httpd_req_t* req) {
     cJSON_AddNumberToObject(j, "buf", RsaAudio::prebuffer_ms.load());
     cJSON_AddNumberToObject(j, "barge", RsaAudio::barge_in.load());
     cJSON_AddNumberToObject(j, "gap_net", RsaAudio::underrun_net.load());
+    cJSON_AddBoolToObject(j, "wk_on", RsaWakeStats::wakenet_on.load());
+    cJSON_AddNumberToObject(j, "wk_frames", RsaWakeStats::frames.load());
+    cJSON_AddNumberToObject(j, "wk_speech", RsaWakeStats::speech.load());
+    cJSON_AddNumberToObject(j, "wk_det", RsaWakeStats::detections.load());
     cJSON_AddNumberToObject(j, "gap_cpu", RsaAudio::underrun_cpu.load());
     cJSON_AddStringToObject(j, "timer", CountdownTimer::GetInstance().FormatRemaining().c_str());
     // v24: NVS (flash) is read only for the first, full request - flash reads pause both

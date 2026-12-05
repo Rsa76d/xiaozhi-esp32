@@ -452,6 +452,7 @@ void AfeAudioEngine::ApplyAfeControls() {
         } else {
             afe_iface_->disable_wakenet(afe_data_);
         }
+        RsaWakeStats::wakenet_on = (bits & kWakeWordEnabled) != 0;
     }
     if (codec_->input_reference()) {
         const bool enable_aec = (bits & kWakeWordEnabled) ||
@@ -504,7 +505,15 @@ void AfeAudioEngine::ProcessingTask() {
         }
 
         EventBits_t bits = xEventGroupGetBits(event_group_);
+        RsaWakeStats::frames++;
         if (bits & kWakeWordEnabled) {
+            // rsa: count speech starts heard while waiting for the wake word
+            static bool rsa_in_speech = false;
+            const bool speech = result->vad_state == VAD_SPEECH;
+            if (speech && !rsa_in_speech) {
+                RsaWakeStats::speech++;
+            }
+            rsa_in_speech = speech;
             HandleWakeWordResult(result);
         }
         if (kUseAfeForVoiceProcessing && (bits & kVoiceProcessingEnabled)) {
@@ -533,6 +542,8 @@ void AfeAudioEngine::HandleWakeWordResult(const afe_fetch_result_t* result) {
     }
 
     last_detected_wake_word_ = wake_words_[model_index];
+    RsaWakeStats::detections++;
+    ESP_LOGI(TAG, "rsa: wake word '%s' detected", last_detected_wake_word_.c_str());
     xEventGroupClearBits(event_group_, kWakeWordEnabled);
     // UpdateActiveState marks the AFE controls dirty; the next loop iteration
     // of ProcessingTask disables WakeNet via ApplyAfeControls.

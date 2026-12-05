@@ -45,6 +45,11 @@ progress{width:100%}
 <div class="row"><label>Гама-крива</label><input type="range" min="1" max="4" data-k="gamma"><output></output></div>
 </section>
 
+<section><h2>Діагностика ключового слова</h2>
+<div class="g"><span>Слухає слово</span><span id="wk_on">—</span><span>Обробка звуку</span><span id="wk_fps">—</span>
+<span>Почуто мовлення</span><span id="wk_sp">—</span><span>Впізнано слово</span><span id="wk_det">—</span></div>
+<div class="note">Скажи «Alexa» 5 разів і глянь: якщо «Почуто мовлення» росте, а «Впізнано» ні — колонка тебе чує, але не впізнає слово (шум/завада в сигналі). Якщо «Почуто» не росте — звук до обробки не доходить. «Обробка» має бути ~31 кадр/с; 0 — обробка зависла. Також подивись на індикатор мікрофона в тиші: він має стояти майже на нулі.</div></section>
+
 <section><h2>Заїкання звуку</h2>
 <div class="g"><span>Розриви: мережа</span><span id="gnet">—</span><span>Розриви: процесор</span><span id="gcpu">—</span></div>
 <div class="row"><label>Буфер, мс</label><input type="range" min="0" max="600" step="60" data-k="buf"><output></output></div>
@@ -150,7 +155,7 @@ async function poll(){if(uploading)return;try{const s=await (await fetch('/api/s
  $('tleft').textContent=s.timer?'Залишилось '+s.timer:'Таймер не запущено';
  $('ver').textContent=s.version;$('fwv').textContent=s.version;$('state').textContent=s.state;$('wifi').textContent=s.ssid+' ('+s.rssi+' dBm)';$('ip').textContent=s.ip;
  $('up').textContent=fmtUp(s.uptime);$('mem').textContent=Math.round(s.heap/1024)+' КБ RAM, '+Math.round(s.psram/1024)+' КБ PSRAM';
- $('ml').style.width=(s.mic_level||0)+'%';if(!busy.ns)$('ns').checked=!!s.mic_ns;$('gnet').textContent=s.gap_net;$('gcpu').textContent=s.gap_cpu;$('barge').checked=!!s.barge;if(!busy.agc)$('agc').checked=!!s.mic_agc;$('sl').style.width=(s.spk_level||0)+'%';
+ $('ml').style.width=(s.mic_level||0)+'%';if(!busy.ns)$('ns').checked=!!s.mic_ns;$('gnet').textContent=s.gap_net;$('wk_on').textContent=s.wk_on?'так':'ні';$('wk_sp').textContent=s.wk_speech;$('wk_det').textContent=s.wk_det;if(window.lastF!==undefined){$('wk_fps').textContent=Math.round((s.wk_frames-window.lastF)/((Date.now()-window.lastT)/1000))+' кадр/с'}window.lastF=s.wk_frames;window.lastT=Date.now();$('gcpu').textContent=s.gap_cpu;$('barge').checked=!!s.barge;if(!busy.agc)$('agc').checked=!!s.mic_agc;$('sl').style.width=(s.spk_level||0)+'%';
  document.querySelectorAll('input[data-k]').forEach(el=>{const k=el.dataset.k;if(s[k]===undefined){el.parentElement.style.display='none';return}
   if(!busy[k]||Date.now()-busy[k]>3000){el.value=s[k];el.nextElementSibling.textContent=s[k]}});
  if(first){first=false;$('day_from').value=s.day_from;$('day_to').value=s.day_to;$('dim').value=s.dim_s;$('off').value=s.off_s;$('wake').value=s.wake_mode;
