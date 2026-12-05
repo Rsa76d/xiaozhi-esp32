@@ -1,0 +1,110 @@
+// rsa: single-page web UI served by rsa_web.cc
+extern const char kRsaWebPage[];
+const char kRsaWebPage[] = R"HTML(<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Робік</title>
+<style>
+:root{--bg:#10141a;--card:#1a2029;--fg:#e8edf3;--mut:#8a96a6;--acc:#30d158;--blu:#0a84ff;--red:#ff453a}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header{padding:14px 16px;font-size:20px;font-weight:600;display:flex;justify-content:space-between;align-items:center}
+header small{font-size:12px;color:var(--mut);font-weight:400}
+main{max-width:640px;margin:auto;padding:0 10px 30px}
+section{background:var(--card);border-radius:12px;padding:12px 14px;margin:10px 0}
+h2{font-size:14px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);margin:0 0 10px}
+.g{display:grid;grid-template-columns:auto 1fr;gap:4px 12px}.g span:nth-child(odd){color:var(--mut)}
+.row{display:flex;align-items:center;gap:10px;margin:8px 0}.row label{flex:0 0 135px;color:var(--mut)}
+.row input[type=range]{flex:1}.row output{width:34px;text-align:right}
+input,select,button{font:inherit;color:var(--fg);background:#0d1117;border:1px solid #2c3440;border-radius:8px;padding:6px 8px}
+input[type=number]{width:80px}input[type=text],input[type=password]{flex:1;min-width:0}
+button{background:var(--blu);border:0;padding:8px 14px;cursor:pointer}button.sec{background:#2c3440}button.red{background:var(--red)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.meter{height:8px;background:#0d1117;border-radius:4px;overflow:hidden;flex:1}.meter div{height:100%;width:0;transition:width .3s}
+pre{background:#0d1117;border-radius:8px;padding:8px;height:260px;overflow:auto;font-size:11px;white-space:pre-wrap;margin:0}
+.note{font-size:12px;color:var(--mut);margin-top:6px}#msg{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:#2c3440;padding:8px 14px;border-radius:8px;display:none}
+progress{width:100%}
+</style></head><body>
+<header>🐸 Робік <small id="ver"></small></header>
+<main>
+<section><h2>Стан</h2><div class="g">
+<span>Стан</span><span id="state">—</span><span>Wi-Fi</span><span id="wifi">—</span>
+<span>IP</span><span id="ip">—</span><span>Час роботи</span><span id="up">—</span>
+<span>Пам'ять</span><span id="mem">—</span></div>
+<div class="row"><label>Мікрофон</label><div class="meter"><div id="ml" style="background:var(--acc)"></div></div></div>
+<div class="row"><label>Динамік</label><div class="meter"><div id="sl" style="background:var(--blu)"></div></div></div>
+<div class="btns"><button onclick="setv('wake',1)">🎙 Розбудити</button></div></section>
+
+<section><h2>Керування</h2>
+<div class="row"><label>Гучність</label><input type="range" min="0" max="100" data-k="volume"><output></output></div>
+<div class="row"><label>Яскравість</label><input type="range" min="0" max="100" data-k="brightness"><output></output></div>
+<div class="row"><label>Підсилення мікр., дБ</label><input type="range" min="0" max="24" data-k="mic_gain"><output></output></div>
+<div class="row"><label>Контраст (VCOM)</label><input type="range" min="0" max="63" data-k="vcom"><output></output></div>
+<div class="row"><label>Гама-крива</label><input type="range" min="1" max="4" data-k="gamma"><output></output></div>
+</section>
+
+<section><h2>Налаштування</h2>
+<div class="row"><label>Денна тема, год</label><input type="number" id="day_from" min="0" max="23"> — <input type="number" id="day_to" min="0" max="24"></div>
+<div class="row"><label>Притухання, с</label><input type="number" id="dim" min="5" max="3600"></div>
+<div class="row"><label>Вимкнення екрана, с</label><input type="number" id="off" min="-1" max="86400"></div>
+<div class="row"><label>Чутливість «Jarvis»</label><select id="wake"><option value="90">звичайна</option><option value="95">висока</option></select></div>
+<div class="note">Години теми діють одразу; таймери екрана й чутливість — після перезавантаження. −1 = не вимикати.</div>
+<div class="btns"><button onclick="savePrefs()">Зберегти</button><button class="sec" onclick="savePrefs(1)">Зберегти і перезавантажити</button></div></section>
+
+<section><h2>Home Assistant (MQTT)</h2>
+<div class="row"><label>Увімкнено</label><input type="checkbox" id="m_en"></div>
+<div class="row"><label>Сервер</label><input type="text" id="m_host"></div>
+<div class="row"><label>Порт</label><input type="number" id="m_port"></div>
+<div class="row"><label>Користувач</label><input type="text" id="m_user"></div>
+<div class="row"><label>Пароль MQTT</label><input type="password" id="m_pass" placeholder="без змін"></div>
+<div class="btns"><button onclick="saveMqtt()">Зберегти (потрібен пароль адміна)</button></div></section>
+
+<section><h2>Оновлення прошивки</h2>
+<div class="row"><input type="file" id="fw" accept=".bin"></div>
+<progress id="pr" value="0" max="100" style="display:none"></progress>
+<div class="note">Файл <b>…_app_0x20000.bin</b>. Налаштування не зникнуть.</div>
+<div class="btns"><button onclick="ota()">Прошити</button></div></section>
+
+<section><h2>Система</h2>
+<div class="row"><label>Пароль адміна</label><input type="password" id="pw" placeholder="за замовч. robik"></div>
+<div class="row"><label>Новий пароль</label><input type="password" id="pw2"></div>
+<div class="btns"><button class="sec" onclick="chPass()">Змінити пароль</button>
+<button class="sec" onclick="post('/api/portal').then(t=>msg(t))">Точка доступу Wi-Fi</button>
+<button class="red" onclick="confirm('Перезавантажити?')&&post('/api/reboot').then(t=>msg(t))">Перезавантажити</button></div></section>
+
+<section><h2>Журнал</h2><pre id="log"></pre>
+<div class="btns"><button class="sec" onclick="logEl.textContent=''">Очистити</button><label><input type="checkbox" id="lp" checked> оновлювати</label></div></section>
+</main><div id="msg"></div>
+<script>
+const $=id=>document.getElementById(id),logEl=$('log');let busy={},first=true,logFrom=0;
+function msg(t){const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(m._t);m._t=setTimeout(()=>m.style.display='none',3000)}
+function pw(){return $('pw').value||'robik'}
+async function post(u,body,pass){const h={};if(pass)h['X-Pass']=pw();if(body)h['Content-Type']='application/x-www-form-urlencoded';
+ const r=await fetch(u,{method:'POST',headers:h,body});return r.text()}
+function setv(k,v){return post('/api/set?k='+k+'&v='+v)}
+function fmtUp(s){const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return (d?d+' д ':'')+h+' год '+m+' хв'}
+document.querySelectorAll('input[data-k]').forEach(el=>{const o=el.nextElementSibling;
+ el.oninput=()=>{o.textContent=el.value;busy[el.dataset.k]=Date.now()};
+ el.onchange=()=>{setv(el.dataset.k,el.value);busy[el.dataset.k]=Date.now()}});
+async function poll(){try{const s=await (await fetch('/api/status')).json();
+ $('ver').textContent=s.version;$('state').textContent=s.state;$('wifi').textContent=s.ssid+' ('+s.rssi+' dBm)';$('ip').textContent=s.ip;
+ $('up').textContent=fmtUp(s.uptime);$('mem').textContent=Math.round(s.heap/1024)+' КБ RAM, '+Math.round(s.psram/1024)+' КБ PSRAM';
+ $('ml').style.width=(s.mic_level||0)+'%';$('sl').style.width=(s.spk_level||0)+'%';
+ document.querySelectorAll('input[data-k]').forEach(el=>{const k=el.dataset.k;if(s[k]===undefined){el.parentElement.style.display='none';return}
+  if(!busy[k]||Date.now()-busy[k]>3000){el.value=s[k];el.nextElementSibling.textContent=s[k]}});
+ if(first){first=false;$('day_from').value=s.day_from;$('day_to').value=s.day_to;$('dim').value=s.dim_s;$('off').value=s.off_s;$('wake').value=s.wake_mode;
+  $('m_en').checked=s.mqtt_enabled;$('m_host').value=s.mqtt_host;$('m_port').value=s.mqtt_port;$('m_user').value=s.mqtt_user}
+}catch(e){$('state').textContent='немає зв\'язку'}}
+async function pollLog(){if(!$('lp').checked)return;try{const r=await fetch('/api/log?from='+logFrom);const t=await r.text();
+ logFrom=+r.headers.get('X-Next')||logFrom;if(t){const atEnd=logEl.scrollTop+logEl.clientHeight>=logEl.scrollHeight-20;
+ logEl.textContent=(logEl.textContent+t.replace(/\x1b\[[0-9;]*m/g,'')).slice(-40000);if(atEnd)logEl.scrollTop=logEl.scrollHeight}}catch(e){}}
+async function savePrefs(rb){const q=['day_from','day_to','dim','off','wake'].map(k=>k+'='+$(k).value).join('&');
+ msg(await post('/api/prefs?'+q)=='ok'?'Збережено':'Помилка');if(rb)setTimeout(()=>post('/api/reboot'),500)}
+async function saveMqtt(){const p=new URLSearchParams({enabled:$('m_en').checked?1:0,host:$('m_host').value,port:$('m_port').value,user:$('m_user').value,pass:$('m_pass').value});
+ msg(await post('/api/mqtt',p.toString(),1))}
+async function chPass(){msg(await post('/api/pass','new='+encodeURIComponent($('pw2').value),1))}
+function ota(){const f=$('fw').files[0];if(!f)return msg('Оберіть файл');if(!/app/.test(f.name)&&!confirm('Назва без "app". Точно app-образ?'))return;
+ const x=new XMLHttpRequest(),p=$('pr');p.style.display='block';x.open('POST','/api/ota');x.setRequestHeader('X-Pass',pw());
+ x.upload.onprogress=e=>{if(e.lengthComputable)p.value=e.loaded*100/e.total};x.onload=()=>{msg(x.responseText);p.style.display='none'};
+ x.onerror=()=>msg('Помилка зв\'язку');x.send(f)}
+poll();pollLog();setInterval(poll,1500);setInterval(pollLog,2500);
+</script></body></html>)HTML";

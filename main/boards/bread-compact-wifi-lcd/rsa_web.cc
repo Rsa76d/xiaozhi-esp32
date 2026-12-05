@@ -1,0 +1,441 @@
+// rsa: local web interface for the XiaoZhi speaker (status, controls, settings, OTA, log)
+#include "rsa_web.h"
+
+#include "application.h"
+#include "board.h"
+#include "config.h"
+#include "display.h"
+#include "rsa_codec.h"
+#include "rsa_lcd.h"
+#include "rsa_prefs.h"
+#include "settings.h"
+#include "wifi_board.h"
+
+#include <cJSON.h>
+#include <esp_app_desc.h>
+#include <esp_heap_caps.h>
+#include <esp_log.h>
+#include <esp_ota_ops.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <wifi_manager.h>
+
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#define TAG "RsaWeb"
+
+extern const char kRsaWebPage[];
+
+namespace {
+
+// ---------------------------------------------------------------- log ring
+constexpr size_t kLogSize = 16 * 1024;
+char* g_log = nullptr;
+size_t g_log_total = 0;  // bytes ever written
+portMUX_TYPE g_log_mux = portMUX_INITIALIZER_UNLOCKED;
+vprintf_like_t g_prev_vprintf = nullptr;
+
+int LogVprintf(const char* fmt, va_list args) {
+    if (g_log) {
+        char line[128];
+        va_list copy;
+        va_copy(copy, args);
+        int n = vsnprintf(line, sizeof(line), fmt, copy);
+        va_end(copy);
+        if (n > 0) {
+            n = std::min<int>(n, sizeof(line) - 1);
+            portENTER_CRITICAL_SAFE(&g_log_mux);
+            for (int i = 0; i < n; i++) {
+                g_log[(g_log_total + i) % kLogSize] = line[i];
+            }
+            g_log_total += n;
+            portEXIT_CRITICAL_SAFE(&g_log_mux);
+        }
+    }
+    return g_prev_vprintf ? g_prev_vprintf(fmt, args) : vprintf(fmt, args);
+}
+
+// ---------------------------------------------------------------- helpers
+RsaSimplexCodec* RsaCodec() {
+#ifdef AUDIO_I2S_METHOD_SIMPLEX
+    return static_cast<RsaSimplexCodec*>(Board::GetInstance().GetAudioCodec());
+#else
+    return nullptr;
+#endif
+}
+
+std::string WebPassword() {
+    Settings s("rsa", false);
+    return s.GetString("web_pass", "robik");
+}
+
+bool CheckPass(httpd_req_t* req) {
+    char buf[72] = {};
+    if (httpd_req_get_hdr_value_str(req, "X-Pass", buf, sizeof(buf)) == ESP_OK && WebPassword() == buf) {
+        return true;
+    }
+    httpd_resp_set_status(req, "403 Forbidden");
+    httpd_resp_sendstr(req, "Невірний пароль");
+    return false;
+}
+
+int QueryInt(httpd_req_t* req, const char* key, int def) {
+    char q[160], v[16];
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
+        httpd_query_key_value(q, key, v, sizeof(v)) == ESP_OK) {
+        return atoi(v);
+    }
+    return def;
+}
+
+bool QueryStr(httpd_req_t* req, const char* key, char* out, size_t len) {
+    char q[160];
+    return httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
+           httpd_query_key_value(q, key, out, len) == ESP_OK;
+}
+
+// Read a small urlencoded body (max 1 KB).
+std::string ReadBody(httpd_req_t* req) {
+    std::string body;
+    if (req->content_len > 1024) {
+        return body;
+    }
+    body.resize(req->content_len);
+    size_t got = 0;
+    while (got < req->content_len) {
+        int r = httpd_req_recv(req, body.data() + got, req->content_len - got);
+        if (r <= 0) {
+            return "";
+        }
+        got += r;
+    }
+    return body;
+}
+
+std::string FormValue(const std::string& body, const char* key) {
+    char out[96] = {};
+    if (httpd_query_key_value(body.c_str(), key, out, sizeof(out)) != ESP_OK) {
+        return "";
+    }
+    // decode %XX and '+'
+    std::string s;
+    for (size_t i = 0; out[i]; i++) {
+        if (out[i] == '+') {
+            s += ' ';
+        } else if (out[i] == '%' && out[i + 1] && out[i + 2]) {
+            char hex[3] = {out[i + 1], out[i + 2], 0};
+            s += static_cast<char>(strtol(hex, nullptr, 16));
+            i += 2;
+        } else {
+            s += out[i];
+        }
+    }
+    return s;
+}
+
+esp_err_t SendJson(httpd_req_t* req, cJSON* json) {
+    char* str = cJSON_PrintUnformatted(json);
+    cJSON_Delete(json);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t err = httpd_resp_sendstr(req, str ? str : "{}");
+    cJSON_free(str);
+    return err;
+}
+
+const char* StateName(DeviceState s) {
+    switch (s) {
+        case kDeviceStateStarting: return "запуск";
+        case kDeviceStateWifiConfiguring: return "налаштування Wi-Fi";
+        case kDeviceStateIdle: return "очікування";
+        case kDeviceStateConnecting: return "з'єднання";
+        case kDeviceStateListening: return "слухає";
+        case kDeviceStateSpeaking: return "говорить";
+        case kDeviceStateNotifying: return "сповіщення";
+        case kDeviceStateUpgrading: return "оновлення";
+        case kDeviceStateActivating: return "активація";
+        default: return "інше";
+    }
+}
+
+void RebootLater() {
+    xTaskCreate([](void*) {
+        vTaskDelay(pdMS_TO_TICKS(800));
+        esp_restart();
+    }, "rsa_reboot", 2048, nullptr, 5, nullptr);
+}
+
+// ---------------------------------------------------------------- handlers
+esp_err_t PageGet(httpd_req_t* req) {
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    return httpd_resp_sendstr(req, kRsaWebPage);
+}
+
+esp_err_t StatusGet(httpd_req_t* req) {
+    auto& app = Application::GetInstance();
+    auto& board = Board::GetInstance();
+    auto& wifi = WifiManager::GetInstance();
+    cJSON* j = cJSON_CreateObject();
+    cJSON_AddStringToObject(j, "version", esp_app_get_description()->version);
+    cJSON_AddStringToObject(j, "state", StateName(app.GetDeviceState()));
+    cJSON_AddStringToObject(j, "ssid", wifi.GetSsid().c_str());
+    cJSON_AddStringToObject(j, "ip", wifi.GetIpAddress().c_str());
+    cJSON_AddNumberToObject(j, "rssi", wifi.GetRssi());
+    cJSON_AddNumberToObject(j, "uptime", esp_timer_get_time() / 1000000);
+    cJSON_AddNumberToObject(j, "heap", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(j, "psram", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    if (auto codec = board.GetAudioCodec()) {
+        cJSON_AddNumberToObject(j, "volume", codec->output_volume());
+    }
+    if (auto bl = board.GetBacklight()) {
+        cJSON_AddNumberToObject(j, "brightness", bl->brightness());
+    }
+    if (auto codec = RsaCodec()) {
+        cJSON_AddNumberToObject(j, "mic_gain", codec->mic_gain_db());
+        cJSON_AddNumberToObject(j, "mic_level", RsaSimplexCodec::in_level.load());
+        cJSON_AddNumberToObject(j, "spk_level", RsaSimplexCodec::out_level.load());
+    }
+    if (RsaLcd::available()) {
+        cJSON_AddNumberToObject(j, "vcom", RsaLcd::vcom());
+        cJSON_AddNumberToObject(j, "gamma", RsaLcd::gamma());
+    }
+    cJSON_AddNumberToObject(j, "day_from", RsaPrefs::day_from);
+    cJSON_AddNumberToObject(j, "day_to", RsaPrefs::day_to);
+    cJSON_AddNumberToObject(j, "dim_s", RsaPrefs::dim_s);
+    cJSON_AddNumberToObject(j, "off_s", RsaPrefs::off_s);
+    cJSON_AddNumberToObject(j, "wake_mode", RsaPrefs::wake_mode);
+    {
+        Settings m("ha_mqtt", false);
+        cJSON_AddBoolToObject(j, "mqtt_enabled", m.GetInt("enabled", 0) != 0);
+        cJSON_AddStringToObject(j, "mqtt_host", m.GetString("host").c_str());
+        cJSON_AddNumberToObject(j, "mqtt_port", m.GetInt("port", 1883));
+        cJSON_AddStringToObject(j, "mqtt_user", m.GetString("user").c_str());
+    }
+    return SendJson(req, j);
+}
+
+// POST /api/set?k=volume&v=50
+esp_err_t SetPost(httpd_req_t* req) {
+    char k[16] = {};
+    if (!QueryStr(req, "k", k, sizeof(k))) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "k");
+    }
+    std::string key = k;
+    int v = QueryInt(req, "v", 0);
+    auto& app = Application::GetInstance();
+    if (key == "volume") {
+        v = std::clamp(v, 0, 100);
+        app.Schedule([v]() {
+            if (auto c = Board::GetInstance().GetAudioCodec()) c->SetOutputVolume(v);
+        });
+    } else if (key == "brightness") {
+        v = std::clamp(v, 0, 100);
+        app.Schedule([v]() {
+            if (auto b = Board::GetInstance().GetBacklight()) b->SetBrightness(v, true);
+        });
+    } else if (key == "mic_gain") {
+        v = std::clamp(v, 0, RsaSimplexCodec::kMaxMicGainDb);
+        app.Schedule([v]() {
+            if (auto c = RsaCodec()) c->SetMicGainDb(v);
+        });
+    } else if (key == "vcom" || key == "gamma") {
+        bool is_vcom = key == "vcom";
+        app.Schedule([is_vcom, v]() {
+            DisplayLockGuard lock(Board::GetInstance().GetDisplay());
+            if (is_vcom) {
+                RsaLcd::SetVcom(v);
+            } else {
+                RsaLcd::SetGamma(v);
+            }
+        });
+    } else if (key == "wake") {
+        app.Schedule([]() {
+            auto& a = Application::GetInstance();
+            if (a.GetDeviceState() == kDeviceStateIdle) a.ToggleChatState();
+        });
+    } else {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "unknown key");
+    }
+    return httpd_resp_sendstr(req, "ok");
+}
+
+// POST /api/prefs?day_from=7&day_to=20&dim=30&off=120&wake=95
+esp_err_t PrefsPost(httpd_req_t* req) {
+    RsaPrefs::Save(QueryInt(req, "day_from", RsaPrefs::day_from), QueryInt(req, "day_to", RsaPrefs::day_to),
+                   QueryInt(req, "dim", RsaPrefs::dim_s), QueryInt(req, "off", RsaPrefs::off_s),
+                   QueryInt(req, "wake", RsaPrefs::wake_mode));
+    return httpd_resp_sendstr(req, "ok");
+}
+
+// POST /api/mqtt (X-Pass), body: enabled=1&host=..&port=..&user=..&pass=..
+esp_err_t MqttPost(httpd_req_t* req) {
+    if (!CheckPass(req)) return ESP_OK;
+    std::string body = ReadBody(req);
+    Settings m("ha_mqtt", true);
+    m.SetInt("enabled", FormValue(body, "enabled") == "1" ? 1 : 0);
+    m.SetString("host", FormValue(body, "host"));
+    int port = atoi(FormValue(body, "port").c_str());
+    m.SetInt("port", port > 0 && port < 65536 ? port : 1883);
+    m.SetString("user", FormValue(body, "user"));
+    std::string pass = FormValue(body, "pass");
+    if (!pass.empty()) {
+        m.SetString("password", pass);
+    }
+    httpd_resp_sendstr(req, "Збережено, перезавантаження…");
+    RebootLater();
+    return ESP_OK;
+}
+
+// POST /api/pass (X-Pass = old), body: new=...
+esp_err_t PassPost(httpd_req_t* req) {
+    if (!CheckPass(req)) return ESP_OK;
+    std::string np = FormValue(ReadBody(req), "new");
+    if (np.size() < 4) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "min 4");
+    }
+    Settings s("rsa", true);
+    s.SetString("web_pass", np);
+    return httpd_resp_sendstr(req, "Пароль змінено");
+}
+
+esp_err_t RebootPost(httpd_req_t* req) {
+    httpd_resp_sendstr(req, "Перезавантаження…");
+    RebootLater();
+    return ESP_OK;
+}
+
+esp_err_t PortalPost(httpd_req_t* req) {
+    httpd_resp_sendstr(req, "Запускаю точку доступу…");
+    xTaskCreate([](void*) {
+        vTaskDelay(pdMS_TO_TICKS(500));
+        RsaWeb::GetInstance().Stop();
+        static_cast<WifiBoard&>(Board::GetInstance()).EnterWifiConfigMode();
+        vTaskDelete(nullptr);
+    }, "rsa_portal", 4096, nullptr, 3, nullptr);
+    return ESP_OK;
+}
+
+// GET /api/log?from=N -> text, header X-Next
+esp_err_t LogGet(httpd_req_t* req) {
+    if (!g_log) {
+        return httpd_resp_sendstr(req, "");
+    }
+    size_t from = static_cast<size_t>(std::max(0, QueryInt(req, "from", 0)));
+    std::string out;
+    portENTER_CRITICAL(&g_log_mux);
+    size_t total = g_log_total;
+    size_t start = total > kLogSize ? total - kLogSize : 0;
+    if (from < start || from > total) from = start;
+    size_t n = std::min<size_t>(total - from, 8192);
+    portEXIT_CRITICAL(&g_log_mux);
+    out.resize(n);
+    for (size_t i = 0; i < n; i++) {
+        out[i] = g_log[(from + i) % kLogSize];
+    }
+    char next[16];
+    snprintf(next, sizeof(next), "%u", static_cast<unsigned>(from + n));
+    httpd_resp_set_hdr(req, "X-Next", next);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    return httpd_resp_send(req, out.data(), out.size());
+}
+
+// POST /api/ota (X-Pass), body: raw app .bin
+esp_err_t OtaPost(httpd_req_t* req) {
+    if (!CheckPass(req)) return ESP_OK;
+    const esp_partition_t* part = esp_ota_get_next_update_partition(nullptr);
+    if (!part || req->content_len < 0x10000 || req->content_len > part->size) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Невірний розмір файлу");
+    }
+    ESP_LOGI(TAG, "OTA %u bytes -> %s", (unsigned)req->content_len, part->label);
+    esp_ota_handle_t ota = 0;
+    if (esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &ota) != ESP_OK) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "ota_begin");
+    }
+    char* buf = static_cast<char*>(malloc(4096));
+    size_t left = req->content_len;
+    bool ok = buf != nullptr;
+    bool checked = false;
+    while (ok && left > 0) {
+        int r = httpd_req_recv(req, buf, std::min<size_t>(left, 4096));
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (r <= 0) { ok = false; break; }
+        if (!checked) {
+            checked = true;
+            if (static_cast<uint8_t>(buf[0]) != 0xE9) {  // not an app image
+                ok = false;
+                break;
+            }
+        }
+        if (esp_ota_write(ota, buf, r) != ESP_OK) { ok = false; break; }
+        left -= r;
+    }
+    free(buf);
+    if (!ok) {
+        esp_ota_abort(ota);
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Помилка запису (це app .bin?)");
+    }
+    if (esp_ota_end(ota) != ESP_OK || esp_ota_set_boot_partition(part) != ESP_OK) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Образ не пройшов перевірку");
+    }
+    httpd_resp_sendstr(req, "Готово, перезавантаження…");
+    RebootLater();
+    return ESP_OK;
+}
+
+}  // namespace
+
+void RsaWeb::InstallLogHook() {
+    if (g_log) return;
+    g_log = static_cast<char*>(heap_caps_malloc(kLogSize, MALLOC_CAP_SPIRAM));
+    if (!g_log) return;
+    g_prev_vprintf = esp_log_set_vprintf(LogVprintf);
+}
+
+void RsaWeb::Start() {
+    if (server_) return;
+    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    config.server_port = 80;
+    config.ctrl_port = 32780;
+    config.max_uri_handlers = 12;
+    config.stack_size = 6144;
+    config.lru_purge_enable = true;
+    config.recv_wait_timeout = 10;
+    if (httpd_start(&server_, &config) != ESP_OK) {
+        ESP_LOGE(TAG, "httpd_start failed");
+        server_ = nullptr;
+        return;
+    }
+    struct Route { const char* uri; httpd_method_t m; esp_err_t (*h)(httpd_req_t*); };
+    static const Route routes[] = {
+        {"/", HTTP_GET, PageGet},
+        {"/api/status", HTTP_GET, StatusGet},
+        {"/api/set", HTTP_POST, SetPost},
+        {"/api/prefs", HTTP_POST, PrefsPost},
+        {"/api/mqtt", HTTP_POST, MqttPost},
+        {"/api/pass", HTTP_POST, PassPost},
+        {"/api/reboot", HTTP_POST, RebootPost},
+        {"/api/portal", HTTP_POST, PortalPost},
+        {"/api/log", HTTP_GET, LogGet},
+        {"/api/ota", HTTP_POST, OtaPost},
+    };
+    for (auto& r : routes) {
+        httpd_uri_t u = {};
+        u.uri = r.uri;
+        u.method = r.m;
+        u.handler = r.h;
+        httpd_register_uri_handler(server_, &u);
+    }
+    ESP_LOGI(TAG, "web UI on http://%s/", WifiManager::GetInstance().GetIpAddress().c_str());
+}
+
+void RsaWeb::Stop() {
+    if (server_) {
+        httpd_stop(server_);
+        server_ = nullptr;
+    }
+}

@@ -45,3 +45,15 @@ This is a personal branch. Some changes touch shared code (`lvgl_display.cc` clo
 `single_led.cc` brightness, `portal_settings.cc`, emoji size in `main/CMakeLists.txt`) and
 modify the existing `bread-compact-wifi-lcd` board, so it is not intended for upstream as is.
 Builds were compile-tested; hardware-tested by the owner on v11.
+
+## Web interface (v17+)
+
+Open `http://<speaker IP>/` (IP is shown in HA / on the router).
+
+- Status: state, Wi-Fi, uptime, memory, live mic/speaker meters, wake button.
+- Controls: volume, brightness, mic gain, LCD contrast (VCOM), gamma curve.
+- Settings: day-theme hours (live), dim/off timers and wake-word sensitivity (after reboot).
+- Home Assistant MQTT settings, browser OTA (app .bin), admin password, Wi-Fi portal, reboot, live log.
+- Admin password (MQTT settings, OTA, password change) defaults to `robik`; change it on first use.
+- NVS namespace `rsa`: `day_from`, `day_to`, `dim_s`, `off_s`, `wake_mode`, `web_pass`, `lcd_vcom`, `lcd_gamma`, `mic_gain_db`.
+- Browser OTA writes the other app slot (ota_0/ota_1); the image is confirmed after the first successful server check, otherwise the bootloader rolls back.

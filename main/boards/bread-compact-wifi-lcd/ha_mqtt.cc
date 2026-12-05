@@ -8,6 +8,7 @@
 #include "config.h"
 #include "rsa_codec.h"
 #include "rsa_lcd.h"
+#include "rsa_web.h"
 #include "display.h"
 
 #include <cJSON.h>
@@ -330,6 +331,7 @@ void HaMqtt::Run() {
     while (app.GetDeviceState() != kDeviceStateIdle) {
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
+    RsaWeb::GetInstance().Start();  // v17: local web UI
 
     DeviceState last_state = kDeviceStateUnknown;
     int last_volume = -1;

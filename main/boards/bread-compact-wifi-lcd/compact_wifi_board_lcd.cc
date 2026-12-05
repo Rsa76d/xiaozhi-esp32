@@ -12,6 +12,8 @@
 #include "ha_mqtt.h"
 #include "rsa_codec.h"
 #include "rsa_lcd.h"
+#include "rsa_prefs.h"
+#include "rsa_web.h"
 #include "meadow_bg.h"
 
 LV_FONT_DECLARE(font_noto_sans_basic_14_1);
@@ -212,7 +214,7 @@ private:
             if (lt.tm_year < 2025 - 1900) {
                 return;  // time not synced yet
             }
-            const bool is_day = lt.tm_hour >= 7 && lt.tm_hour < 20;
+            const bool is_day = RsaPrefs::IsDay(lt.tm_hour);
             const char* want = is_day ? "light" : "dark";
             auto current = self->display_->GetTheme();
             if (self->bg_applied_ && current && current->name() == want) {
@@ -234,7 +236,7 @@ private:
 
     // rsa: screen dims after 30 s idle, backlight off after 120 s idle
     void InitializePowerSaveTimer() {
-        power_save_timer_ = new PowerSaveTimer(-1, 30, 120);
+        power_save_timer_ = new PowerSaveTimer(-1, RsaPrefs::dim_s, RsaPrefs::off_s);
         power_save_timer_->OnEnterSleepMode([this]() {
             GetDisplay()->SetPowerSaveMode(true);
             GetBacklight()->SetBrightness(10);
@@ -351,6 +353,7 @@ private:
             if (power_save_timer_) {
                 power_save_timer_->WakeUp();
             }
+            RsaWeb::GetInstance().Stop();  // the portal needs port 80
             EnterWifiConfigMode();
         });
     }
@@ -363,6 +366,8 @@ private:
 public:
     CompactWifiBoardLCD() :
         boot_button_(BOOT_BUTTON_GPIO) {
+        RsaWeb::InstallLogHook();
+        RsaPrefs::Load();
         InitializeSpi();
         InitializeLcdDisplay();
         InitializeButtons();
