@@ -10,6 +10,7 @@
 #include "rsa_prefs.h"
 #include "rsa_static_ip.h"
 #include "feat_web.h"
+#include "feat_timer.h"
 #include "settings.h"
 #include "wifi_board.h"
 
@@ -213,14 +214,18 @@ esp_err_t StatusGet(httpd_req_t* req) {
     cJSON_AddNumberToObject(j, "dim_s", RsaPrefs::dim_s);
     cJSON_AddNumberToObject(j, "off_s", RsaPrefs::off_s);
     cJSON_AddNumberToObject(j, "wake_mode", RsaPrefs::wake_mode);
-    {
+    cJSON_AddNumberToObject(j, "mic_ns", RsaPrefs::mic_ns);
+    cJSON_AddNumberToObject(j, "mic_agc", RsaPrefs::mic_agc);
+    cJSON_AddNumberToObject(j, "wake_thr", RsaPrefs::wake_thr);
+    cJSON_AddStringToObject(j, "timer", CountdownTimer::GetInstance().FormatRemaining().c_str());
+    // v24: NVS (flash) is read only for the first, full request - flash reads pause both
+    // CPU caches and could make the speech stutter while the page polls.
+    if (QueryInt(req, "full", 0)) {
         Settings m("ha_mqtt", false);
         cJSON_AddBoolToObject(j, "mqtt_enabled", m.GetBool("enabled", false));
         cJSON_AddStringToObject(j, "mqtt_host", m.GetString("host").c_str());
         cJSON_AddNumberToObject(j, "mqtt_port", m.GetInt("port", 1883));
         cJSON_AddStringToObject(j, "mqtt_user", m.GetString("user").c_str());
-    }
-    {
         Settings n("rsa_net", false);
         cJSON_AddBoolToObject(j, "sip_en", n.GetBool("en", false));
         cJSON_AddStringToObject(j, "sip_ip", n.GetString("ip").c_str());
@@ -311,6 +316,8 @@ esp_err_t PrefsPost(httpd_req_t* req) {
     RsaPrefs::Save(QueryInt(req, "day_from", RsaPrefs::day_from), QueryInt(req, "day_to", RsaPrefs::day_to),
                    QueryInt(req, "dim", RsaPrefs::dim_s), QueryInt(req, "off", RsaPrefs::off_s),
                    QueryInt(req, "wake", RsaPrefs::wake_mode));
+    RsaPrefs::SaveMic(QueryInt(req, "ns", RsaPrefs::mic_ns), QueryInt(req, "agc", RsaPrefs::mic_agc),
+                      QueryInt(req, "thr", RsaPrefs::wake_thr));
     return httpd_resp_sendstr(req, "ok");
 }
 

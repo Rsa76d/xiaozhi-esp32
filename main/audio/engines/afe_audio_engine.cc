@@ -134,7 +134,9 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
     afe_config->aec_init = codec_->input_reference();
     afe_config->aec_mode = AEC_MODE_FD_LOW_COST;
     afe_config->aec_nlp_level = AEC_NLP_LEVEL_VERYAGGR;
-    afe_config->ns_init = false;
+    // rsa: optional noise suppression / AGC / wake threshold from the web UI (NVS "rsa", applied at boot)
+    Settings rsa_mic("rsa", false);
+    afe_config->ns_init = rsa_mic.GetInt("mic_ns", 0) != 0;
     afe_config->vad_init = kUseAfeForVoiceProcessing;
     afe_config->vad_mode = VAD_MODE_0;
     afe_config->vad_min_noise_ms = 100;
@@ -187,7 +189,7 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
             }
         }
     }
-    afe_config->agc_init = false;
+    afe_config->agc_init = rsa_mic.GetInt("mic_agc", 0) != 0;
     afe_config->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
 
     ESP_LOGI(TAG, "Before AFE create: free=%u min=%u largest=%u",
@@ -207,6 +209,13 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
         return false;
     }
 
+    if (wake_detector_ == WakeDetector::kWakeNet) {
+        int thr = rsa_mic.GetInt("wake_thr", 0);  // 0 = model default, else 40..95 (%)
+        if (thr >= 40 && thr <= 95) {
+            afe_iface_->set_wakenet_threshold(afe_data_, 1, thr / 100.0f);
+            ESP_LOGI(TAG, "rsa: wake threshold %.2f", thr / 100.0f);
+        }
+    }
     if (wake_detector_ == WakeDetector::kWakeNet) {
         afe_iface_->disable_wakenet(afe_data_);
     }

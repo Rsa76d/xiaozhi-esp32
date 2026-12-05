@@ -85,8 +85,11 @@ progress{width:100%}
 <div class="row"><label>Денна тема, год</label><input type="number" id="day_from" min="0" max="23"> — <input type="number" id="day_to" min="0" max="24"></div>
 <div class="row"><label>Притухання, с</label><input type="number" id="dim" min="5" max="3600"></div>
 <div class="row"><label>Вимкнення екрана, с</label><input type="number" id="off" min="-1" max="86400"></div>
+<div class="row"><label>Шумодав</label><input type="checkbox" id="ns"></div>
+<div class="row"><label>АРП мікрофона</label><input type="checkbox" id="agc"></div>
+<div class="row"><label>Поріг «Jarvis», %</label><input type="number" id="thr" min="0" max="95" placeholder="0 = стандарт"></div>
 <div class="row"><label>Чутливість «Jarvis»</label><select id="wake"><option value="90">звичайна</option><option value="95">висока</option></select></div>
-<div class="note">Години теми діють одразу; таймери екрана й чутливість — після перезавантаження. −1 = не вимикати.</div>
+<div class="note">Години теми діють одразу; таймери екрана, чутливість, шумодав, АРП і поріг — після перезавантаження. Поріг: менше = чутливіше (і більше хибних спрацювань), 0 = стандарт. −1 = не вимикати.</div>
 <div class="btns"><button onclick="savePrefs()">Зберегти</button><button class="sec" onclick="savePrefs(1)">Зберегти і перезавантажити</button></div></section>
 
 <section><h2>Home Assistant (MQTT)</h2>
@@ -133,20 +136,21 @@ function fmtUp(s){const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.
 document.querySelectorAll('input[data-k]').forEach(el=>{const o=el.nextElementSibling;
  el.oninput=()=>{o.textContent=el.value;busy[el.dataset.k]=Date.now()};
  el.onchange=()=>{setv(el.dataset.k,el.value);busy[el.dataset.k]=Date.now()}});
-async function poll(){if(uploading)return;try{const s=await (await fetch('/api/status')).json();
+async function poll(){if(uploading)return;try{const s=await (await fetch('/api/status'+(first?'?full=1':''))).json();
+ $('tleft').textContent=s.timer?'Залишилось '+s.timer:'Таймер не запущено';
  $('ver').textContent=s.version;$('fwv').textContent=s.version;$('state').textContent=s.state;$('wifi').textContent=s.ssid+' ('+s.rssi+' dBm)';$('ip').textContent=s.ip;
  $('up').textContent=fmtUp(s.uptime);$('mem').textContent=Math.round(s.heap/1024)+' КБ RAM, '+Math.round(s.psram/1024)+' КБ PSRAM';
  $('ml').style.width=(s.mic_level||0)+'%';$('sl').style.width=(s.spk_level||0)+'%';
  document.querySelectorAll('input[data-k]').forEach(el=>{const k=el.dataset.k;if(s[k]===undefined){el.parentElement.style.display='none';return}
   if(!busy[k]||Date.now()-busy[k]>3000){el.value=s[k];el.nextElementSibling.textContent=s[k]}});
- if(first){first=false;$('day_from').value=s.day_from;$('day_to').value=s.day_to;$('dim').value=s.dim_s;$('off').value=s.off_s;$('wake').value=s.wake_mode;
+ if(first){first=false;$('day_from').value=s.day_from;$('day_to').value=s.day_to;$('dim').value=s.dim_s;$('off').value=s.off_s;$('wake').value=s.wake_mode;$('ns').checked=!!s.mic_ns;$('agc').checked=!!s.mic_agc;$('thr').value=s.wake_thr;
   $('m_en').checked=s.mqtt_enabled;$('m_host').value=s.mqtt_host;$('m_port').value=s.mqtt_port;$('m_user').value=s.mqtt_user;
   $('n_en').checked=s.sip_en;$('n_ip').value=s.sip_ip||s.ip;$('n_mask').value=s.sip_mask;$('n_gw').value=s.sip_gw;$('n_dns').value=s.sip_dns}
 }catch(e){$('state').textContent='немає зв\'язку'}}
 async function pollLog(){if(!$('lp').checked||uploading)return;try{const r=await fetch('/api/log?from='+logFrom);const t=await r.text();
  logFrom=+r.headers.get('X-Next')||logFrom;if(t){const atEnd=logEl.scrollTop+logEl.clientHeight>=logEl.scrollHeight-20;
  logEl.textContent=(logEl.textContent+t.replace(/\x1b\[[0-9;]*m/g,'')).slice(-40000);if(atEnd)logEl.scrollTop=logEl.scrollHeight}}catch(e){}}
-async function savePrefs(rb){const q=['day_from','day_to','dim','off','wake'].map(k=>k+'='+$(k).value).join('&');
+async function savePrefs(rb){const q=['day_from','day_to','dim','off','wake','thr'].map(k=>k+'='+($(k).value||0)).join('&')+'&ns='+($('ns').checked?1:0)+'&agc='+($('agc').checked?1:0);
  msg(await post('/api/prefs?'+q)=='ok'?'Збережено':'Помилка');if(rb)setTimeout(()=>post('/api/reboot'),500)}
 async function saveMqtt(){const p=new URLSearchParams({enabled:$('m_en').checked?1:0,host:$('m_host').value,port:$('m_port').value,user:$('m_user').value,pass:$('m_pass').value});
  msg(await post('/api/mqtt',p.toString(),1))}
@@ -168,7 +172,6 @@ async function feat(a,body,quiet){const t=await post('/api/feat?a='+a,body);if(!
 let eqLoaded=false;
 async function loadFeat(){if(uploading)return;try{const f=await (await fetch('/api/feat')).json();
  if(f.eq&&!eqLoaded){eqLoaded=true;f.eq.forEach((v,i)=>{$('eqs'+i).value=v;$('eqv'+i).textContent=v})}
- $('tleft').textContent=f.timer?'Залишилось '+f.timer:'Таймер не запущено';
  $('rems').innerHTML=f.reminders.length?f.reminders.map((r,i)=>'<div class="li"><span>'+esc(r.when)+' — '+esc(r.text)+'</span><button class="red" onclick="feat(\'rem_del\',\'i='+i+'\',1)">✕</button></div>').join(''):'<div class="note">Нагадувань немає</div>';
  $('feeds').innerHTML=f.feeds.map(x=>'<div class="li"><span>'+esc(x.name)+(x.category?' ['+esc(x.category)+']':'')+'</span><button class="sec" onclick="feat(\'rss_test\',\'name='+encodeURIComponent(x.name)+'\')">Тест</button><button class="red" onclick="feat(\'rss_del\',\'key='+x.key+'\',1)">✕</button></div>').join('');
  $('pcs').innerHTML=f.computers.length?f.computers.map(c=>'<div class="li"><span>'+esc(c.name)+(c.def?' ★':'')+' <small>'+c.mac+'</small></span><button onclick="feat(\'wol_wake\',\'key='+c.key+'\')">Увімкнути</button>'+(c.def?'':'<button class="sec" onclick="feat(\'wol_def\',\'key='+c.key+'\',1)">★</button>')+'<button class="red" onclick="feat(\'wol_del\',\'key='+c.key+'\',1)">✕</button></div>').join(''):'<div class="note">Комп\'ютерів немає</div>';
@@ -176,6 +179,6 @@ async function loadFeat(){if(uploading)return;try{const f=await (await fetch('/a
 function remAdd(){const p=new URLSearchParams({text:$('r_text').value,minutes:$('r_min').value||'',at:$('r_at').value});feat('rem_add',p.toString())}
 function rssAdd(){const p=new URLSearchParams({name:$('f_name').value,url:$('f_url').value,category:$('f_cat').value});feat('rss_add',p.toString(),1)}
 function wolAdd(){const p=new URLSearchParams({name:$('w_name').value,mac:$('w_mac').value,bc:$('w_bc').value});feat('wol_add',p.toString(),1)}
-eqBuild();loadFeat();setInterval(loadFeat,5000);
+eqBuild();loadFeat();
 poll();pollLog();setInterval(poll,1500);setInterval(pollLog,2500);
 </script></body></html>)HTML";

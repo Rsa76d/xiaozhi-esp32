@@ -16,6 +16,10 @@ public:
     static inline std::atomic<int> off_s{120};
     // Wake-word sensitivity: 90 = normal, 95 = high. Applied after reboot.
     static inline std::atomic<int> wake_mode{95};
+    // Mic processing (after reboot): noise suppression, AGC, wake threshold (0 = default, 40..95 %).
+    static inline std::atomic<int> mic_ns{0};
+    static inline std::atomic<int> mic_agc{0};
+    static inline std::atomic<int> wake_thr{0};
 
     static void Load() {
         Settings s("rsa", false);
@@ -24,6 +28,19 @@ public:
         dim_s = std::clamp<int>(s.GetInt("dim_s", 30), 5, 3600);
         off_s = std::clamp<int>(s.GetInt("off_s", 120), -1, 86400);
         wake_mode = s.GetInt("wake_mode", 95) == 90 ? 90 : 95;
+        mic_ns = s.GetInt("mic_ns", 0) != 0;
+        mic_agc = s.GetInt("mic_agc", 0) != 0;
+        wake_thr = s.GetInt("wake_thr", 0);
+    }
+
+    static void SaveMic(int ns, int agc, int thr) {
+        mic_ns = ns != 0;
+        mic_agc = agc != 0;
+        wake_thr = (thr >= 40 && thr <= 95) ? thr : 0;
+        Settings s("rsa", true);
+        s.SetInt("mic_ns", mic_ns);
+        s.SetInt("mic_agc", mic_agc);
+        s.SetInt("wake_thr", wake_thr);
     }
 
     static void Save(int from, int to, int dim, int off, int wake) {
