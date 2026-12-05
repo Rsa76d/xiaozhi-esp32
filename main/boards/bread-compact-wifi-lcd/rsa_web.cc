@@ -9,6 +9,7 @@
 #include "rsa_lcd.h"
 #include "rsa_prefs.h"
 #include "rsa_static_ip.h"
+#include "feat_web.h"
 #include "settings.h"
 #include "wifi_board.h"
 
@@ -479,7 +480,7 @@ void RsaWeb::Start() {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = 80;
     config.ctrl_port = 32780;
-    config.max_uri_handlers = 14;
+    config.max_uri_handlers = 18;
     config.stack_size = 6144;
     config.max_open_sockets = 4;  // lwIP sockets are shared with xiaozhi + MQTT
     config.lru_purge_enable = true;
@@ -510,6 +511,7 @@ void RsaWeb::Start() {
         u.handler = r.h;
         httpd_register_uri_handler(server_, &u);
     }
+    RegisterFeatureRoutes(server_);
     ESP_LOGI(TAG, "web UI on http://%s/", WifiManager::GetInstance().GetIpAddress().c_str());
 }
 

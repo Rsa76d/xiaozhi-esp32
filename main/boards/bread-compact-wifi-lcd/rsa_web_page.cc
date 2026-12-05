@@ -23,6 +23,9 @@ button{background:var(--blu);border:0;padding:8px 14px;cursor:pointer}button.sec
 pre{background:#0d1117;border-radius:8px;padding:8px;height:260px;overflow:auto;font-size:11px;white-space:pre-wrap;margin:0}
 .note{font-size:12px;color:var(--mut);margin-top:6px}#msg{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:#2c3440;padding:8px 14px;border-radius:8px;display:none}
 progress{width:100%}
+.eq{display:flex;justify-content:space-between;gap:4px;height:150px}.eq div{display:flex;flex-direction:column;align-items:center;flex:1;font-size:11px;color:var(--mut)}
+.eq input{writing-mode:vertical-lr;direction:rtl;height:110px;width:26px}
+.li{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #2c3440}.li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.li button{padding:4px 9px}
 </style></head><body>
 <header>🐸 Робік <small id="ver"></small></header>
 <main>
@@ -42,6 +45,41 @@ progress{width:100%}
 <div class="row"><label>VCOM</label><input type="range" min="0" max="63" data-k="vcom"><output></output></div>
 <div class="row"><label>Гама-крива</label><input type="range" min="1" max="4" data-k="gamma"><output></output></div>
 </section>
+
+<section><h2>Еквалайзер</h2>
+<div id="eq" class="eq"></div>
+<div class="btns"><button class="sec" onclick="eqPreset([0,0,0,0,0,0,0,0])">Рівно</button>
+<button class="sec" onclick="eqPreset([6,5,3,0,0,0,0,0])">Бас</button>
+<button class="sec" onclick="eqPreset([-3,-2,-2,0,2,4,3,0])">Голос</button>
+<button class="sec" onclick="eqPreset([-6,-4,-2,0,0,0,0,0])">Менше басу</button></div>
+<div class="note">Підсилення понад +6 дБ на гучності може хрипіти — краще прибирати зайве.</div></section>
+
+<section><h2>Таймер</h2>
+<div class="row"><label>Хвилин</label><input type="number" id="tm" min="1" max="1440" value="10">
+<button onclick="feat('timer','s='+($('tm').value*60))">Старт</button><button class="sec" onclick="feat('timer','s=0')">Стоп</button></div>
+<div class="note" id="tleft"></div></section>
+
+<section><h2>Нагадування</h2>
+<div id="rems"></div>
+<div class="row"><label>Текст</label><input type="text" id="r_text" placeholder="вимкнути пральку"></div>
+<div class="row"><label>Через, хв</label><input type="number" id="r_min" min="1" max="10080" placeholder="10"> або о <input type="text" id="r_at" placeholder="22:40" style="width:80px"></div>
+<div class="btns"><button onclick="remAdd()">Додати</button></div>
+<div class="note">Голосом: «Jarvis… нагадай через 10 хвилин вимкнути пральку».</div></section>
+
+<section><h2>Новини (RSS)</h2>
+<div id="feeds"></div>
+<div class="row"><label>Назва</label><input type="text" id="f_name" placeholder="Суспільне"></div>
+<div class="row"><label>Адреса RSS</label><input type="text" id="f_url" placeholder="https://…"></div>
+<div class="row"><label>Категорія</label><input type="text" id="f_cat" placeholder="новини"></div>
+<div class="btns"><button onclick="rssAdd()">Додати стрічку</button></div></section>
+
+<section><h2>Wake-on-LAN</h2>
+<div id="pcs"></div>
+<div class="row"><label>Назва</label><input type="text" id="w_name" placeholder="Комп'ютер"></div>
+<div class="row"><label>MAC</label><input type="text" id="w_mac" placeholder="AA:BB:CC:DD:EE:FF"></div>
+<div class="row"><label>Broadcast</label><input type="text" id="w_bc" placeholder="255.255.255.255"></div>
+<div class="btns"><button onclick="wolAdd()">Додати комп'ютер</button></div>
+<div class="note">Голосом: «Jarvis… увімкни комп'ютер».</div></section>
 
 <section><h2>Налаштування</h2>
 <div class="row"><label>Денна тема, год</label><input type="number" id="day_from" min="0" max="23"> — <input type="number" id="day_to" min="0" max="24"></div>
@@ -119,5 +157,25 @@ function ota(){const f=$('fw').files[0];if(!f)return msg('Оберіть фай�
  uploading=true;const x=new XMLHttpRequest(),p=$('pr');p.style.display='block';x.open('POST','/api/ota');x.setRequestHeader('X-Pass',pw());
  x.upload.onprogress=e=>{if(e.lengthComputable)p.value=e.loaded*100/e.total};x.onload=()=>{uploading=false;msg(x.responseText);p.style.display='none'};
  x.onerror=()=>{uploading=false;p.style.display='none';msg('Помилка зв\'язку — оновлення перервано')};x.send(f)}
+
+const EQF=['60','125','250','500','1к','2к','4к','8к'];
+function eqBuild(){const e=$('eq');e.innerHTML='';EQF.forEach((f,i)=>{e.insertAdjacentHTML('beforeend','<div><b id="eqv'+i+'">0</b><input type="range" min="-12" max="12" step="1" id="eqs'+i+'"><span>'+f+'</span></div>');
+ const sl=$('eqs'+i);sl.oninput=()=>{$('eqv'+i).textContent=sl.value};sl.onchange=eqSend})}
+function eqSend(){feat('eq','g='+EQF.map((f,i)=>$('eqs'+i).value).join(','),1)}
+function eqPreset(a){a.forEach((v,i)=>{$('eqs'+i).value=v;$('eqv'+i).textContent=v});eqSend()}
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function feat(a,body,quiet){const t=await post('/api/feat?a='+a,body);if(!quiet||t!='ok')msg(t);loadFeat()}
+let eqLoaded=false;
+async function loadFeat(){if(uploading)return;try{const f=await (await fetch('/api/feat')).json();
+ if(f.eq&&!eqLoaded){eqLoaded=true;f.eq.forEach((v,i)=>{$('eqs'+i).value=v;$('eqv'+i).textContent=v})}
+ $('tleft').textContent=f.timer?'Залишилось '+f.timer:'Таймер не запущено';
+ $('rems').innerHTML=f.reminders.length?f.reminders.map((r,i)=>'<div class="li"><span>'+esc(r.when)+' — '+esc(r.text)+'</span><button class="red" onclick="feat(\'rem_del\',\'i='+i+'\',1)">✕</button></div>').join(''):'<div class="note">Нагадувань немає</div>';
+ $('feeds').innerHTML=f.feeds.map(x=>'<div class="li"><span>'+esc(x.name)+(x.category?' ['+esc(x.category)+']':'')+'</span><button class="sec" onclick="feat(\'rss_test\',\'name='+encodeURIComponent(x.name)+'\')">Тест</button><button class="red" onclick="feat(\'rss_del\',\'key='+x.key+'\',1)">✕</button></div>').join('');
+ $('pcs').innerHTML=f.computers.length?f.computers.map(c=>'<div class="li"><span>'+esc(c.name)+(c.def?' ★':'')+' <small>'+c.mac+'</small></span><button onclick="feat(\'wol_wake\',\'key='+c.key+'\')">Увімкнути</button>'+(c.def?'':'<button class="sec" onclick="feat(\'wol_def\',\'key='+c.key+'\',1)">★</button>')+'<button class="red" onclick="feat(\'wol_del\',\'key='+c.key+'\',1)">✕</button></div>').join(''):'<div class="note">Комп\'ютерів немає</div>';
+}catch(e){}}
+function remAdd(){const p=new URLSearchParams({text:$('r_text').value,minutes:$('r_min').value||'',at:$('r_at').value});feat('rem_add',p.toString())}
+function rssAdd(){const p=new URLSearchParams({name:$('f_name').value,url:$('f_url').value,category:$('f_cat').value});feat('rss_add',p.toString(),1)}
+function wolAdd(){const p=new URLSearchParams({name:$('w_name').value,mac:$('w_mac').value,bc:$('w_bc').value});feat('wol_add',p.toString(),1)}
+eqBuild();loadFeat();setInterval(loadFeat,5000);
 poll();pollLog();setInterval(poll,1500);setInterval(pollLog,2500);
 </script></body></html>)HTML";

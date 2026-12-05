@@ -4,10 +4,15 @@
 #include "codecs/no_audio_codec.h"
 #include "settings.h"
 
+#include <esp_ae_eq.h>
+#include <esp_log.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <mutex>
+#include <vector>
 
 class RsaSimplexCodec : public NoAudioCodecSimplex {
 public:
@@ -31,6 +36,39 @@ public:
     }
 
     int mic_gain_db() const { return mic_gain_db_.load(); }
+
+    // ---- 8-band graphic equalizer on the speaker output (peak filters, -12..+12 dB)
+    static constexpr int kEqBands = 8;
+    static constexpr int kEqMaxDb = 12;
+    static constexpr uint32_t kEqFreqs[kEqBands] = {60, 125, 250, 500, 1000, 2000, 4000, 8000};
+
+    void LoadEq() {
+        Settings settings("rsa", false);
+        std::lock_guard<std::mutex> lock(eq_mutex_);
+        for (int i = 0; i < kEqBands; i++) {
+            eq_db_[i] = std::clamp<int>(settings.GetInt(EqKey(i), 0), -kEqMaxDb, kEqMaxDb);
+        }
+        eq_dirty_ = true;
+    }
+
+    void SetEq(const std::vector<int>& gains) {
+        {
+            std::lock_guard<std::mutex> lock(eq_mutex_);
+            for (int i = 0; i < kEqBands; i++) {
+                eq_db_[i] = i < static_cast<int>(gains.size()) ? std::clamp(gains[i], -kEqMaxDb, kEqMaxDb) : 0;
+            }
+            eq_dirty_ = true;
+        }
+        Settings settings("rsa", true);
+        for (int i = 0; i < kEqBands; i++) {
+            settings.SetInt(EqKey(i), eq_db_[i]);
+        }
+    }
+
+    std::vector<int> GetEq() {
+        std::lock_guard<std::mutex> lock(eq_mutex_);
+        return std::vector<int>(eq_db_, eq_db_ + kEqBands);
+    }
 
 protected:
     int Read(int16_t* dest, int samples) override {
@@ -58,10 +96,70 @@ protected:
         // the base class scales by (volume/100)^2, mirror that for the meter
         const float vol = output_volume() / 100.0f;
         out_level.store(PeakToPercent(static_cast<int>(peak * vol * vol)), std::memory_order_relaxed);
+        {
+            std::lock_guard<std::mutex> lock(eq_mutex_);
+            if (EqActiveLocked()) {
+                if (static_cast<int>(eq_buf_.size()) < samples) {
+                    eq_buf_.resize(samples);  // grows once to the frame size, then reused
+                }
+                std::copy(data, data + samples, eq_buf_.begin());
+                esp_ae_eq_process(eq_handle_, samples, reinterpret_cast<esp_ae_sample_t>(eq_buf_.data()),
+                                  reinterpret_cast<esp_ae_sample_t>(eq_buf_.data()));
+                data = eq_buf_.data();
+            }
+        }
         return NoAudioCodecSimplex::Write(data, samples);
     }
 
 private:
+    std::mutex eq_mutex_;
+    int eq_db_[kEqBands] = {};
+    bool eq_dirty_ = true;
+    esp_ae_eq_handle_t eq_handle_ = nullptr;
+    std::vector<int16_t> eq_buf_;
+
+    static std::string EqKey(int i) { return "eq" + std::to_string(i); }
+
+    // Opens or updates the filters; false (bypass) when every band is flat.
+    bool EqActiveLocked() {
+        bool any = false;
+        for (int g : eq_db_) any |= g != 0;
+        if (!any) return false;
+        const int sr = output_sample_rate();
+        if (!eq_handle_) {
+            esp_ae_eq_filter_para_t para[kEqBands] = {};
+            for (int i = 0; i < kEqBands; i++) {
+                para[i].filter_type = ESP_AE_EQ_FILTER_PEAK;
+                para[i].fc = std::min<uint32_t>(kEqFreqs[i], sr / 2 - 1);
+                para[i].q = 1.0f;
+                para[i].gain = static_cast<float>(eq_db_[i]);
+            }
+            esp_ae_eq_cfg_t cfg = {};
+            cfg.sample_rate = sr;
+            cfg.channel = 1;
+            cfg.bits_per_sample = 16;
+            cfg.filter_num = kEqBands;
+            cfg.para = para;
+            if (esp_ae_eq_open(&cfg, &eq_handle_) != ESP_AE_ERR_OK) {
+                eq_handle_ = nullptr;
+                ESP_LOGE("RsaEq", "esp_ae_eq_open failed");
+                return false;
+            }
+            eq_dirty_ = false;
+        } else if (eq_dirty_) {
+            for (int i = 0; i < kEqBands; i++) {
+                esp_ae_eq_filter_para_t para = {};
+                para.filter_type = ESP_AE_EQ_FILTER_PEAK;
+                para.fc = std::min<uint32_t>(kEqFreqs[i], sr / 2 - 1);
+                para.q = 1.0f;
+                para.gain = static_cast<float>(eq_db_[i]);
+                esp_ae_eq_set_filter_para(eq_handle_, i, &para);
+            }
+            eq_dirty_ = false;
+        }
+        return true;
+    }
+
     std::atomic<int> gain_q8_{256};
     std::atomic<int> mic_gain_db_{0};
 

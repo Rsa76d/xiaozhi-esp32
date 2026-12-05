@@ -15,6 +15,8 @@
 #include "rsa_prefs.h"
 #include "rsa_web.h"
 #include "rsa_static_ip.h"
+#include "feat_tools.h"
+#include "feat_timer.h"
 #include "meadow_bg.h"
 
 LV_FONT_DECLARE(font_noto_sans_basic_14_1);
@@ -363,6 +365,7 @@ private:
     // 物联网初始化，添加对 AI 可见设备
     void InitializeTools() {
         static LampController lamp(LAMP_GPIO);
+        RegisterFeatureTools();  // v23: timer, reminders, news, currency, Wake-on-LAN, EQ
     }
 
 public:
@@ -380,8 +383,17 @@ public:
             InitializePowerSaveTimer();
         }
         InitializeMeadowBackground();
+        g_rsa_wake = []() {
+            Application::GetInstance().Schedule([]() {
+                static_cast<CompactWifiBoardLCD&>(Board::GetInstance()).WakeScreen();
+            });
+        };
         HaMqtt::GetInstance().Start();
         
+    }
+
+    void WakeScreen() {
+        if (power_save_timer_) power_save_timer_->WakeUp();
     }
 
     virtual void SetPowerSaveLevel(PowerSaveLevel level) override {
@@ -405,6 +417,7 @@ public:
         if (!gain_loaded) {
             gain_loaded = true;
             audio_codec.LoadMicGain();
+            audio_codec.LoadEq();
         }
 #else
         static NoAudioCodecDuplex audio_codec(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
