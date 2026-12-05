@@ -4,6 +4,10 @@
 #include "settings.h"
 #include "engines/rsa_afe_hooks.h"
 
+#include <esp_system.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
 #include <algorithm>
 #include <atomic>
 
@@ -35,15 +39,24 @@ public:
     }
 
     // Live (applied to the running AFE at once) and saved for the next boot.
-    static void SetNs(bool on) {
+    // NS / AGC: switched live when the block exists, otherwise saved and the device
+    // restarts (the block is built at boot). Returns true when a restart was scheduled.
+    static bool SetNs(bool on) {
         mic_ns = on;
-        RsaAfeSetNs(on);
         Settings("rsa", true).SetInt("mic_ns", on);
+        return !RsaAfeSetNs(on) && on && RestartSoon();
     }
-    static void SetAgc(bool on) {
+    static bool SetAgc(bool on) {
         mic_agc = on;
-        RsaAfeSetAgc(on);
         Settings("rsa", true).SetInt("mic_agc", on);
+        return !RsaAfeSetAgc(on) && on && RestartSoon();
+    }
+    static bool RestartSoon() {
+        xTaskCreate([](void*) {
+            vTaskDelay(pdMS_TO_TICKS(1500));
+            esp_restart();
+        }, "rsa_restart", 2048, nullptr, 5, nullptr);
+        return true;
     }
     static void SetWakeThr(int pct) {
         wake_thr = (pct >= 40 && pct <= 95) ? pct : 0;

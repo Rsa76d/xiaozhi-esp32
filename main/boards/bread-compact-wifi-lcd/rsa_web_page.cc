@@ -50,7 +50,7 @@ progress{width:100%}
 <div class="row"><label>Поріг «Jarvis», %</label><input type="range" min="0" max="95" step="5" data-k="wake_thr"><output></output></div>
 <div class="row"><label>Шумодав</label><input type="checkbox" id="ns" onchange="setv('ns',this.checked?1:0)"></div>
 <div class="row"><label>АРП</label><input type="checkbox" id="agc" onchange="setv('agc',this.checked?1:0)"></div>
-<div class="note">Поріг: менше — чутливіше (але більше хибних спрацювань), 0 — стандарт моделі. Усе діє одразу.</div></section>
+<div class="note">Поріг: менше — чутливіше (але більше хибних спрацювань), 0 — стандарт моделі. Поріг і вимкнення діють одразу; увімкнення шумодава чи АРП перезавантажує колонку.</div></section>
 
 <section><h2>Еквалайзер</h2>
 <div id="eq" class="eq"></div>
