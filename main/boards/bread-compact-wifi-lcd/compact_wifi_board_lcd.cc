@@ -10,6 +10,7 @@
 #include "led/single_led.h"
 #include "power_save_timer.h"
 #include "ha_mqtt.h"
+#include "rsa_codec.h"
 #include "meadow_bg.h"
 
 LV_FONT_DECLARE(font_noto_sans_basic_14_1);
@@ -101,6 +102,7 @@ public:
             lv_obj_align(status_label_, LV_ALIGN_CENTER, 9, 0);
         }
         ApplyLowCostStyle();
+        CreateMeters();
     }
     // rsa v13: cheaper rendering over the background image - opaque bars and
     // no endless subtitle scroll animation (audio was stuttering while speaking)
@@ -108,6 +110,68 @@ public:
         SpiLcdDisplay::SetTheme(theme);
         ApplyLowCostStyle();
     }
+    // rsa v14: level meters (left = mic, right = speaker) and time-sliced rendering:
+    // while speaking the screen refreshes ~5 fps so audio gets the memory bus.
+    lv_obj_t* mic_bar_ = nullptr;
+    lv_obj_t* spk_bar_ = nullptr;
+    int mic_shown_ = 0;
+    int spk_shown_ = 0;
+    bool slow_refresh_ = false;
+
+    lv_obj_t* CreateMeter(lv_obj_t* parent, lv_align_t align, int x, lv_color_t color) {
+        lv_obj_t* bar = lv_bar_create(parent);
+        lv_obj_set_size(bar, 4, 64);
+        lv_obj_align(bar, align, x, 0);
+        lv_bar_set_range(bar, 0, 100);
+        lv_bar_set_value(bar, 0, LV_ANIM_OFF);
+        lv_obj_set_style_radius(bar, 1, LV_PART_MAIN);
+        lv_obj_set_style_radius(bar, 1, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(bar, lv_color_hex(0x202020), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(bar, color, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
+        lv_obj_remove_flag(bar, LV_OBJ_FLAG_CLICKABLE);
+        return bar;
+    }
+
+    void CreateMeters() {
+        lv_obj_t* layer = lv_layer_top();
+        mic_bar_ = CreateMeter(layer, LV_ALIGN_LEFT_MID, 2, lv_color_hex(0x30d158));
+        spk_bar_ = CreateMeter(layer, LV_ALIGN_RIGHT_MID, -2, lv_color_hex(0x0a84ff));
+        lv_timer_create([](lv_timer_t* t) {
+            static_cast<HaSpiLcdDisplay*>(lv_timer_get_user_data(t))->OnMeterTick();
+        }, 100, this);
+    }
+
+    static int Decay(int shown, int level) {
+        // fast attack, slow release
+        return level >= shown ? level : std::max(level, shown - 8);
+    }
+
+    void OnMeterTick() {  // runs in the LVGL task
+        int mic = Decay(mic_shown_, RsaSimplexCodec::in_level.load(std::memory_order_relaxed));
+        int spk = Decay(spk_shown_, RsaSimplexCodec::out_level.load(std::memory_order_relaxed));
+        auto state = Application::GetInstance().GetDeviceState();
+        if (state != kDeviceStateSpeaking) {
+            RsaSimplexCodec::out_level.store(0, std::memory_order_relaxed);
+        }
+        if (std::abs(mic - mic_shown_) >= 3 || (mic == 0 && mic_shown_ != 0)) {
+            mic_shown_ = mic;
+            lv_bar_set_value(mic_bar_, mic, LV_ANIM_OFF);
+        }
+        if (std::abs(spk - spk_shown_) >= 3 || (spk == 0 && spk_shown_ != 0)) {
+            spk_shown_ = spk;
+            lv_bar_set_value(spk_bar_, spk, LV_ANIM_OFF);
+        }
+        const bool slow = state == kDeviceStateSpeaking;
+        if (slow != slow_refresh_) {
+            slow_refresh_ = slow;
+            if (auto refr = lv_display_get_refr_timer(lv_display_get_default())) {
+                lv_timer_set_period(refr, slow ? 200 : LV_DEF_REFR_PERIOD);
+            }
+        }
+    }
+
     void ApplyLowCostStyle() {
         DisplayLockGuard lock(this);
         if (top_bar_) lv_obj_set_style_bg_opa(top_bar_, LV_OPA_COVER, 0);
@@ -297,8 +361,14 @@ public:
 
     virtual AudioCodec* GetAudioCodec() override {
 #ifdef AUDIO_I2S_METHOD_SIMPLEX
-        static NoAudioCodecSimplex audio_codec(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
+        // rsa: codec with mic gain + level meters
+        static RsaSimplexCodec audio_codec(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
             AUDIO_I2S_SPK_GPIO_BCLK, AUDIO_I2S_SPK_GPIO_LRCK, AUDIO_I2S_SPK_GPIO_DOUT, AUDIO_I2S_MIC_GPIO_SCK, AUDIO_I2S_MIC_GPIO_WS, AUDIO_I2S_MIC_GPIO_DIN);
+        static bool gain_loaded = false;
+        if (!gain_loaded) {
+            gain_loaded = true;
+            audio_codec.LoadMicGain();
+        }
 #else
         static NoAudioCodecDuplex audio_codec(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
             AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS, AUDIO_I2S_GPIO_DOUT, AUDIO_I2S_GPIO_DIN);

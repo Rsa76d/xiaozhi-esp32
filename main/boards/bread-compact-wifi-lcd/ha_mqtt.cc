@@ -5,6 +5,8 @@
 #include "board.h"
 #include "settings.h"
 #include "system_info.h"
+#include "config.h"
+#include "rsa_codec.h"
 
 #include <cJSON.h>
 #include <esp_app_desc.h>
@@ -15,6 +17,14 @@
 #include <cstdlib>
 
 #define TAG "HaMqtt"
+
+static RsaSimplexCodec* RsaCodec() {
+#ifdef AUDIO_I2S_METHOD_SIMPLEX
+    return static_cast<RsaSimplexCodec*>(Board::GetInstance().GetAudioCodec());
+#else
+    return nullptr;
+#endif
+}
 
 namespace {
 
@@ -136,6 +146,7 @@ bool HaMqtt::Connect() {
     mqtt_->Subscribe(base_ + "/volume/set");
     mqtt_->Subscribe(base_ + "/brightness/set");
     mqtt_->Subscribe(base_ + "/wake/press");
+    mqtt_->Subscribe(base_ + "/mic_gain/set");
     mqtt_->Subscribe("homeassistant/status");
     rediscover_ = true;
     return true;
@@ -163,6 +174,13 @@ void HaMqtt::HandleMessage(const std::string& topic, const std::string& payload)
             auto backlight = Board::GetInstance().GetBacklight();
             if (backlight) {
                 backlight->SetBrightness(v, true);
+            }
+        });
+    } else if (topic == base_ + "/mic_gain/set") {
+        int db = std::clamp(atoi(payload.c_str()), 0, RsaSimplexCodec::kMaxMicGainDb);
+        app.Schedule([db]() {
+            if (auto codec = RsaCodec()) {
+                codec->SetMicGainDb(db);
             }
         });
     } else if (topic == base_ + "/wake/press") {
@@ -229,6 +247,16 @@ void HaMqtt::PublishDiscovery() {
     cJSON_AddStringToObject(c, "unit_of_measurement", "%");
     send("number", "brightness", c);
 
+    c = entity("number", "mic_gain", "Mic gain", "mdi:microphone-plus");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/mic_gain").c_str());
+    cJSON_AddStringToObject(c, "command_topic", (base_ + "/mic_gain/set").c_str());
+    cJSON_AddNumberToObject(c, "min", 0);
+    cJSON_AddNumberToObject(c, "max", RsaSimplexCodec::kMaxMicGainDb);
+    cJSON_AddNumberToObject(c, "step", 1);
+    cJSON_AddStringToObject(c, "mode", "slider");
+    cJSON_AddStringToObject(c, "unit_of_measurement", "dB");
+    send("number", "mic_gain", c);
+
     c = entity("button", "wake", "Wake up", "mdi:microphone");
     cJSON_AddStringToObject(c, "command_topic", (base_ + "/wake/press").c_str());
     send("button", "wake", c);
@@ -252,6 +280,9 @@ void HaMqtt::PublishAll() {
     if (auto backlight = board.GetBacklight()) {
         Pub("brightness", std::to_string(backlight->brightness()));
     }
+    if (auto codec = RsaCodec()) {
+        Pub("mic_gain", std::to_string(codec->mic_gain_db()));
+    }
 }
 
 void HaMqtt::Run() {
@@ -264,6 +295,7 @@ void HaMqtt::Run() {
     DeviceState last_state = kDeviceStateUnknown;
     int last_volume = -1;
     int last_brightness = -1;
+    int last_mic_gain = -1;
     int tick = 0;
     int retry_wait = 0;
 
@@ -284,6 +316,7 @@ void HaMqtt::Run() {
             last_state = kDeviceStateUnknown;
             last_volume = -1;
             last_brightness = -1;
+            last_mic_gain = -1;
         }
 
         if (rediscover_) {
@@ -315,6 +348,14 @@ void HaMqtt::Run() {
             if (b != last_brightness) {
                 last_brightness = b;
                 Pub("brightness", std::to_string(b));
+            }
+        }
+
+        if (auto codec = RsaCodec()) {
+            int g = codec->mic_gain_db();
+            if (g != last_mic_gain) {
+                last_mic_gain = g;
+                Pub("mic_gain", std::to_string(g));
             }
         }
 
