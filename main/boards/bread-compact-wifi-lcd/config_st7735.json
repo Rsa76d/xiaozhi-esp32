@@ -6,7 +6,8 @@
             "name": "bread-compact-wifi-lcd-st7735",
             "sdkconfig_append": [
                 "CONFIG_LCD_ST7735_128X160=y",
-                "CONFIG_LWIP_MAX_SOCKETS=16"
+                "CONFIG_LWIP_MAX_SOCKETS=16",
+                "CONFIG_SR_WN_WN9_ALEXA=y"
             ]
         }
     ]
