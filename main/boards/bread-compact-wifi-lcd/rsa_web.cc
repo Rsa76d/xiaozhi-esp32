@@ -362,18 +362,42 @@ esp_err_t OtaPost(httpd_req_t* req) {
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Невірний розмір файлу");
     }
     ESP_LOGI(TAG, "OTA %u bytes -> %s", (unsigned)req->content_len, part->label);
+    // Same preparation as Application::UpgradeFirmware: audio off, Wi-Fi at full power.
+    auto& app = Application::GetInstance();
+    app.Schedule([]() {
+        auto& board = Board::GetInstance();
+        board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+        Application::GetInstance().GetAudioService().Stop();
+        if (auto d = board.GetDisplay()) d->SetChatMessage("system", "Оновлення 0%");
+    });
+    vTaskDelay(pdMS_TO_TICKS(1500));
+    auto restore = []() {
+        Application::GetInstance().Schedule([]() {
+            auto& board = Board::GetInstance();
+            Application::GetInstance().GetAudioService().Start();
+            board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+            if (auto d = board.GetDisplay()) d->SetChatMessage("system", "Оновлення не вдалося");
+        });
+    };
     esp_ota_handle_t ota = 0;
     if (esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &ota) != ESP_OK) {
+        restore();
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "ota_begin");
     }
     char* buf = static_cast<char*>(malloc(4096));
     size_t left = req->content_len;
     bool ok = buf != nullptr;
     bool checked = false;
+    int last_pct = 0;
+    int timeouts = 0;
     while (ok && left > 0) {
         int r = httpd_req_recv(req, buf, std::min<size_t>(left, 4096));
-        if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) {
+            if (++timeouts > 3) { ok = false; break; }
+            continue;
+        }
         if (r <= 0) { ok = false; break; }
+        timeouts = 0;
         if (!checked) {
             checked = true;
             if (static_cast<uint8_t>(buf[0]) != 0xE9) {  // not an app image
@@ -383,13 +407,26 @@ esp_err_t OtaPost(httpd_req_t* req) {
         }
         if (esp_ota_write(ota, buf, r) != ESP_OK) { ok = false; break; }
         left -= r;
+        int pct = static_cast<int>(100 - left * 100 / req->content_len);
+        if (pct >= last_pct + 5) {
+            last_pct = pct;
+            ESP_LOGI(TAG, "OTA %d%%", pct);
+            app.Schedule([pct]() {
+                char m[24];
+                snprintf(m, sizeof(m), "Оновлення %d%%", pct);
+                if (auto d = Board::GetInstance().GetDisplay()) d->SetChatMessage("system", m);
+            });
+        }
+        vTaskDelay(1);  // let Wi-Fi / lwIP breathe between flash writes
     }
     free(buf);
     if (!ok) {
         esp_ota_abort(ota);
+        restore();
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Помилка запису (це app .bin?)");
     }
     if (esp_ota_end(ota) != ESP_OK || esp_ota_set_boot_partition(part) != ESP_OK) {
+        restore();
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Образ не пройшов перевірку");
     }
     httpd_resp_sendstr(req, "Готово, перезавантаження…");

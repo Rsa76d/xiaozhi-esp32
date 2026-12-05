@@ -260,6 +260,11 @@ void HaMqtt::PublishDiscovery() {
     cJSON_AddStringToObject(c, "state_topic", (base_ + "/state").c_str());
     send("sensor", "state", c);
 
+    c = entity("sensor", "firmware", "Firmware", "mdi:chip");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/firmware").c_str());
+    cJSON_AddStringToObject(c, "entity_category", "diagnostic");
+    send("sensor", "firmware", c);
+
     c = entity("sensor", "ip", "IP address", "mdi:ip-network");
     cJSON_AddStringToObject(c, "state_topic", (base_ + "/ip").c_str());
     send("sensor", "ip", c);
@@ -340,6 +345,7 @@ void HaMqtt::PublishAll() {
     Pub("state", StateName(Application::GetInstance().GetDeviceState()));
     last_ip_ = WifiManager::GetInstance().GetIpAddress();
     Pub("ip", last_ip_);
+    Pub("firmware", esp_app_get_description()->version);
     if (auto codec = board.GetAudioCodec()) {
         Pub("volume", std::to_string(codec->output_volume()));
     }

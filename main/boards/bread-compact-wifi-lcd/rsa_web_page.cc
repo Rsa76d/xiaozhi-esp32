@@ -27,7 +27,7 @@ progress{width:100%}
 <header>🐸 Робік <small id="ver"></small></header>
 <main>
 <section><h2>Стан</h2><div class="g">
-<span>Стан</span><span id="state">—</span><span>Wi-Fi</span><span id="wifi">—</span>
+<span>Прошивка</span><span id="fwv">—</span><span>Стан</span><span id="state">—</span><span>Wi-Fi</span><span id="wifi">—</span>
 <span>IP</span><span id="ip">—</span><span>Час роботи</span><span id="up">—</span>
 <span>Пам'ять</span><span id="mem">—</span></div>
 <div class="row"><label>Мікрофон</label><div class="meter"><div id="ml" style="background:var(--acc)"></div></div></div>
@@ -87,7 +87,7 @@ document.querySelectorAll('input[data-k]').forEach(el=>{const o=el.nextElementSi
  el.oninput=()=>{o.textContent=el.value;busy[el.dataset.k]=Date.now()};
  el.onchange=()=>{setv(el.dataset.k,el.value);busy[el.dataset.k]=Date.now()}});
 async function poll(){try{const s=await (await fetch('/api/status')).json();
- $('ver').textContent=s.version;$('state').textContent=s.state;$('wifi').textContent=s.ssid+' ('+s.rssi+' dBm)';$('ip').textContent=s.ip;
+ $('ver').textContent=s.version;$('fwv').textContent=s.version;$('state').textContent=s.state;$('wifi').textContent=s.ssid+' ('+s.rssi+' dBm)';$('ip').textContent=s.ip;
  $('up').textContent=fmtUp(s.uptime);$('mem').textContent=Math.round(s.heap/1024)+' КБ RAM, '+Math.round(s.psram/1024)+' КБ PSRAM';
  $('ml').style.width=(s.mic_level||0)+'%';$('sl').style.width=(s.spk_level||0)+'%';
  document.querySelectorAll('input[data-k]').forEach(el=>{const k=el.dataset.k;if(s[k]===undefined){el.parentElement.style.display='none';return}
@@ -106,6 +106,6 @@ async function chPass(){msg(await post('/api/pass','new='+encodeURIComponent($('
 function ota(){const f=$('fw').files[0];if(!f)return msg('Оберіть файл');if(!/app/.test(f.name)&&!confirm('Назва без "app". Точно app-образ?'))return;
  const x=new XMLHttpRequest(),p=$('pr');p.style.display='block';x.open('POST','/api/ota');x.setRequestHeader('X-Pass',pw());
  x.upload.onprogress=e=>{if(e.lengthComputable)p.value=e.loaded*100/e.total};x.onload=()=>{msg(x.responseText);p.style.display='none'};
- x.onerror=()=>msg('Помилка зв\'язку');x.send(f)}
+ x.onerror=()=>{p.style.display='none';msg('Помилка зв\'язку — оновлення перервано')};x.send(f)}
 poll();pollLog();setInterval(poll,1500);setInterval(pollLog,2500);
 </script></body></html>)HTML";
