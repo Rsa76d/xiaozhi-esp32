@@ -123,6 +123,7 @@ public:
     int mic_shown_ = 0;
     int spk_shown_ = 0;
     bool slow_refresh_ = false;
+    bool meters_hidden_ = false;
 
     lv_obj_t* CreateMeter(lv_obj_t* parent, lv_align_t align, int x, lv_color_t color) {
         lv_obj_t* bar = lv_bar_create(parent);
@@ -155,6 +156,25 @@ public:
     }
 
     void OnMeterTick() {  // runs in the LVGL task
+        // v28: while speaking the meters are hidden and not redrawn - every redraw of them
+        // blends the meadow image from flash, which competes with audio for the cache bus.
+        const bool speaking = Application::GetInstance().GetDeviceState() == kDeviceStateSpeaking;
+        if (speaking != meters_hidden_) {
+            meters_hidden_ = speaking;
+            if (speaking) {
+                lv_obj_add_flag(mic_bar_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_add_flag(spk_bar_, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_obj_remove_flag(mic_bar_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_remove_flag(spk_bar_, LV_OBJ_FLAG_HIDDEN);
+            }
+            if (auto refr = lv_display_get_refr_timer(lv_display_get_default())) {
+                lv_timer_set_period(refr, speaking ? 500 : LV_DEF_REFR_PERIOD);
+            }
+        }
+        if (speaking) {
+            return;
+        }
         int mic = Decay(mic_shown_, RsaSimplexCodec::in_level.load(std::memory_order_relaxed));
         int spk = Decay(spk_shown_, RsaSimplexCodec::out_level.load(std::memory_order_relaxed));
         auto state = Application::GetInstance().GetDeviceState();
@@ -168,13 +188,6 @@ public:
         if (std::abs(spk - spk_shown_) >= 3 || (spk == 0 && spk_shown_ != 0)) {
             spk_shown_ = spk;
             lv_bar_set_value(spk_bar_, spk, LV_ANIM_OFF);
-        }
-        const bool slow = state == kDeviceStateSpeaking;
-        if (slow != slow_refresh_) {
-            slow_refresh_ = slow;
-            if (auto refr = lv_display_get_refr_timer(lv_display_get_default())) {
-                lv_timer_set_period(refr, slow ? 200 : LV_DEF_REFR_PERIOD);
-            }
         }
     }
 
