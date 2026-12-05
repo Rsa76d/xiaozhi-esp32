@@ -327,6 +327,7 @@ private:
                 esp_lcd_panel_io_tx_param(panel_io, c.cmd, c.len ? c.data : nullptr, c.len);
             }
             RsaLcd::Attach(panel_io);  // v16: saved VCOM / gamma, tunable from HA
+            RsaLcd::AttachPanel(panel);  // v18: software contrast
         }
 #endif
 #ifdef  LCD_TYPE_GC9A01_SERIAL

@@ -41,4 +41,5 @@ private:
     bool assistant_dirty_ = false;
     bool rediscover_ = false;
     bool started_ = false;
+    std::string last_ip_;
 };

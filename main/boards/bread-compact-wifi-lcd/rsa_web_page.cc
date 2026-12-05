@@ -38,7 +38,8 @@ progress{width:100%}
 <div class="row"><label>Гучність</label><input type="range" min="0" max="100" data-k="volume"><output></output></div>
 <div class="row"><label>Яскравість</label><input type="range" min="0" max="100" data-k="brightness"><output></output></div>
 <div class="row"><label>Підсилення мікр., дБ</label><input type="range" min="0" max="24" data-k="mic_gain"><output></output></div>
-<div class="row"><label>Контраст (VCOM)</label><input type="range" min="0" max="63" data-k="vcom"><output></output></div>
+<div class="row"><label>Контраст</label><input type="range" min="0" max="100" step="5" data-k="contrast"><output></output></div>
+<div class="row"><label>VCOM</label><input type="range" min="0" max="63" data-k="vcom"><output></output></div>
 <div class="row"><label>Гама-крива</label><input type="range" min="1" max="4" data-k="gamma"><output></output></div>
 </section>
 

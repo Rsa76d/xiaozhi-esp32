@@ -12,6 +12,7 @@
 #include "wifi_board.h"
 
 #include <cJSON.h>
+#include <lvgl.h>
 #include <esp_app_desc.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
@@ -203,6 +204,7 @@ esp_err_t StatusGet(httpd_req_t* req) {
     if (RsaLcd::available()) {
         cJSON_AddNumberToObject(j, "vcom", RsaLcd::vcom());
         cJSON_AddNumberToObject(j, "gamma", RsaLcd::gamma());
+        cJSON_AddNumberToObject(j, "contrast", RsaLcd::contrast());
     }
     cJSON_AddNumberToObject(j, "day_from", RsaPrefs::day_from);
     cJSON_AddNumberToObject(j, "day_to", RsaPrefs::day_to);
@@ -252,6 +254,14 @@ esp_err_t SetPost(httpd_req_t* req) {
             } else {
                 RsaLcd::SetGamma(v);
             }
+        });
+    } else if (key == "contrast") {
+        v = std::clamp(v, 0, 100);
+        app.Schedule([v]() {
+            DisplayLockGuard lock(Board::GetInstance().GetDisplay());
+            RsaLcd::SetContrast(v);
+            lv_obj_invalidate(lv_screen_active());
+            lv_obj_invalidate(lv_layer_top());
         });
     } else if (key == "wake") {
         app.Schedule([]() {

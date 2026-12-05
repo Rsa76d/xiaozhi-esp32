@@ -12,6 +12,8 @@
 #include "display.h"
 
 #include <cJSON.h>
+#include <wifi_manager.h>
+#include <lvgl.h>
 #include <esp_app_desc.h>
 #include <esp_log.h>
 #include <freertos/task.h>
@@ -152,6 +154,7 @@ bool HaMqtt::Connect() {
     mqtt_->Subscribe(base_ + "/mic_gain/set");
     mqtt_->Subscribe(base_ + "/lcd_vcom/set");
     mqtt_->Subscribe(base_ + "/lcd_gamma/set");
+    mqtt_->Subscribe(base_ + "/lcd_contrast/set");
     mqtt_->Subscribe("homeassistant/status");
     rediscover_ = true;
     return true;
@@ -188,6 +191,14 @@ void HaMqtt::HandleMessage(const std::string& topic, const std::string& payload)
                 codec->SetMicGainDb(db);
             }
         });
+    } else if (topic == base_ + "/lcd_contrast/set") {
+        int v = std::clamp(atoi(payload.c_str()), 0, 100);
+        app.Schedule([v]() {
+            DisplayLockGuard lock(Board::GetInstance().GetDisplay());
+            RsaLcd::SetContrast(v);
+            lv_obj_invalidate(lv_screen_active());
+            lv_obj_invalidate(lv_layer_top());
+        });
     } else if (topic == base_ + "/lcd_vcom/set" || topic == base_ + "/lcd_gamma/set") {
         const bool is_vcom = topic == base_ + "/lcd_vcom/set";
         int v = atoi(payload.c_str());
@@ -219,6 +230,10 @@ void HaMqtt::PublishDiscovery() {
         cJSON_AddStringToObject(dev, "manufacturer", "Rsa76d");
         cJSON_AddStringToObject(dev, "model", "XiaoZhi ESP32-S3");
         cJSON_AddStringToObject(dev, "sw_version", esp_app_get_description()->version);
+        std::string ip = WifiManager::GetInstance().GetIpAddress();
+        if (!ip.empty()) {
+            cJSON_AddStringToObject(dev, "configuration_url", ("http://" + ip + "/").c_str());
+        }
         return dev;
     };
     auto entity = [&](const char* component, const char* object_id, const char* name,
@@ -244,6 +259,10 @@ void HaMqtt::PublishDiscovery() {
     cJSON* c = entity("sensor", "state", "State", "mdi:account-voice");
     cJSON_AddStringToObject(c, "state_topic", (base_ + "/state").c_str());
     send("sensor", "state", c);
+
+    c = entity("sensor", "ip", "IP address", "mdi:ip-network");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/ip").c_str());
+    send("sensor", "ip", c);
 
     c = entity("number", "volume", "Volume", "mdi:volume-high");
     cJSON_AddStringToObject(c, "state_topic", (base_ + "/volume").c_str());
@@ -291,6 +310,15 @@ void HaMqtt::PublishDiscovery() {
         cJSON_AddNumberToObject(c, "step", 1);
         cJSON_AddStringToObject(c, "mode", "box");
         send("number", "lcd_gamma", c);
+
+        c = entity("number", "lcd_contrast", "LCD contrast", "mdi:contrast-circle");
+        cJSON_AddStringToObject(c, "state_topic", (base_ + "/lcd_contrast").c_str());
+        cJSON_AddStringToObject(c, "command_topic", (base_ + "/lcd_contrast/set").c_str());
+        cJSON_AddNumberToObject(c, "min", 0);
+        cJSON_AddNumberToObject(c, "max", 100);
+        cJSON_AddNumberToObject(c, "step", 5);
+        cJSON_AddStringToObject(c, "mode", "slider");
+        send("number", "lcd_contrast", c);
     }
 
     c = entity("button", "wake", "Wake up", "mdi:microphone");
@@ -310,6 +338,8 @@ void HaMqtt::PublishAll() {
     auto& board = Board::GetInstance();
     Pub("status", "online");
     Pub("state", StateName(Application::GetInstance().GetDeviceState()));
+    last_ip_ = WifiManager::GetInstance().GetIpAddress();
+    Pub("ip", last_ip_);
     if (auto codec = board.GetAudioCodec()) {
         Pub("volume", std::to_string(codec->output_volume()));
     }
@@ -322,6 +352,7 @@ void HaMqtt::PublishAll() {
     if (RsaLcd::available()) {
         Pub("lcd_vcom", std::to_string(RsaLcd::vcom()));
         Pub("lcd_gamma", std::to_string(RsaLcd::gamma()));
+        Pub("lcd_contrast", std::to_string(RsaLcd::contrast()));
     }
 }
 
@@ -339,6 +370,7 @@ void HaMqtt::Run() {
     int last_mic_gain = -1;
     int last_vcom = -1;
     int last_gamma = -1;
+    int last_contrast = -1;
     int tick = 0;
     int retry_wait = 0;
 
@@ -362,6 +394,7 @@ void HaMqtt::Run() {
             last_mic_gain = -1;
             last_vcom = -1;
             last_gamma = -1;
+            last_contrast = -1;
         }
 
         if (rediscover_) {
@@ -408,6 +441,18 @@ void HaMqtt::Run() {
             if (RsaLcd::vcom() != last_vcom) {
                 last_vcom = RsaLcd::vcom();
                 Pub("lcd_vcom", std::to_string(last_vcom));
+            }
+            if (tick % 20 == 0) {
+                std::string ip = WifiManager::GetInstance().GetIpAddress();
+                if (ip != last_ip_) {
+                    last_ip_ = ip;
+                    Pub("ip", ip);
+                    rediscover_ = true;  // refresh configuration_url
+                }
+            }
+            if (RsaLcd::contrast() != last_contrast) {
+                last_contrast = RsaLcd::contrast();
+                Pub("lcd_contrast", std::to_string(last_contrast));
             }
             if (RsaLcd::gamma() != last_gamma) {
                 last_gamma = RsaLcd::gamma();
