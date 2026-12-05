@@ -213,7 +213,7 @@ esp_err_t StatusGet(httpd_req_t* req) {
     cJSON_AddNumberToObject(j, "wake_mode", RsaPrefs::wake_mode);
     {
         Settings m("ha_mqtt", false);
-        cJSON_AddBoolToObject(j, "mqtt_enabled", m.GetInt("enabled", 0) != 0);
+        cJSON_AddBoolToObject(j, "mqtt_enabled", m.GetBool("enabled", false));
         cJSON_AddStringToObject(j, "mqtt_host", m.GetString("host").c_str());
         cJSON_AddNumberToObject(j, "mqtt_port", m.GetInt("port", 1883));
         cJSON_AddStringToObject(j, "mqtt_user", m.GetString("user").c_str());
@@ -287,7 +287,7 @@ esp_err_t MqttPost(httpd_req_t* req) {
     if (!CheckPass(req)) return ESP_OK;
     std::string body = ReadBody(req);
     Settings m("ha_mqtt", true);
-    m.SetInt("enabled", FormValue(body, "enabled") == "1" ? 1 : 0);
+    m.SetBool("enabled", FormValue(body, "enabled") == "1");
     m.SetString("host", FormValue(body, "host"));
     int port = atoi(FormValue(body, "port").c_str());
     m.SetInt("port", port > 0 && port < 65536 ? port : 1883);
