@@ -7,6 +7,8 @@
 #include "system_info.h"
 #include "config.h"
 #include "rsa_codec.h"
+#include "rsa_lcd.h"
+#include "display.h"
 
 #include <cJSON.h>
 #include <esp_app_desc.h>
@@ -147,6 +149,8 @@ bool HaMqtt::Connect() {
     mqtt_->Subscribe(base_ + "/brightness/set");
     mqtt_->Subscribe(base_ + "/wake/press");
     mqtt_->Subscribe(base_ + "/mic_gain/set");
+    mqtt_->Subscribe(base_ + "/lcd_vcom/set");
+    mqtt_->Subscribe(base_ + "/lcd_gamma/set");
     mqtt_->Subscribe("homeassistant/status");
     rediscover_ = true;
     return true;
@@ -181,6 +185,17 @@ void HaMqtt::HandleMessage(const std::string& topic, const std::string& payload)
         app.Schedule([db]() {
             if (auto codec = RsaCodec()) {
                 codec->SetMicGainDb(db);
+            }
+        });
+    } else if (topic == base_ + "/lcd_vcom/set" || topic == base_ + "/lcd_gamma/set") {
+        const bool is_vcom = topic == base_ + "/lcd_vcom/set";
+        int v = atoi(payload.c_str());
+        app.Schedule([is_vcom, v]() {
+            DisplayLockGuard lock(Board::GetInstance().GetDisplay());
+            if (is_vcom) {
+                RsaLcd::SetVcom(v);
+            } else {
+                RsaLcd::SetGamma(v);
             }
         });
     } else if (topic == base_ + "/wake/press") {
@@ -257,6 +272,26 @@ void HaMqtt::PublishDiscovery() {
     cJSON_AddStringToObject(c, "unit_of_measurement", "dB");
     send("number", "mic_gain", c);
 
+    if (RsaLcd::available()) {
+        c = entity("number", "lcd_vcom", "LCD contrast (VCOM)", "mdi:contrast-box");
+        cJSON_AddStringToObject(c, "state_topic", (base_ + "/lcd_vcom").c_str());
+        cJSON_AddStringToObject(c, "command_topic", (base_ + "/lcd_vcom/set").c_str());
+        cJSON_AddNumberToObject(c, "min", 0);
+        cJSON_AddNumberToObject(c, "max", 63);
+        cJSON_AddNumberToObject(c, "step", 1);
+        cJSON_AddStringToObject(c, "mode", "slider");
+        send("number", "lcd_vcom", c);
+
+        c = entity("number", "lcd_gamma", "LCD gamma curve", "mdi:chart-bell-curve");
+        cJSON_AddStringToObject(c, "state_topic", (base_ + "/lcd_gamma").c_str());
+        cJSON_AddStringToObject(c, "command_topic", (base_ + "/lcd_gamma/set").c_str());
+        cJSON_AddNumberToObject(c, "min", 1);
+        cJSON_AddNumberToObject(c, "max", 4);
+        cJSON_AddNumberToObject(c, "step", 1);
+        cJSON_AddStringToObject(c, "mode", "box");
+        send("number", "lcd_gamma", c);
+    }
+
     c = entity("button", "wake", "Wake up", "mdi:microphone");
     cJSON_AddStringToObject(c, "command_topic", (base_ + "/wake/press").c_str());
     send("button", "wake", c);
@@ -283,6 +318,10 @@ void HaMqtt::PublishAll() {
     if (auto codec = RsaCodec()) {
         Pub("mic_gain", std::to_string(codec->mic_gain_db()));
     }
+    if (RsaLcd::available()) {
+        Pub("lcd_vcom", std::to_string(RsaLcd::vcom()));
+        Pub("lcd_gamma", std::to_string(RsaLcd::gamma()));
+    }
 }
 
 void HaMqtt::Run() {
@@ -296,6 +335,8 @@ void HaMqtt::Run() {
     int last_volume = -1;
     int last_brightness = -1;
     int last_mic_gain = -1;
+    int last_vcom = -1;
+    int last_gamma = -1;
     int tick = 0;
     int retry_wait = 0;
 
@@ -317,6 +358,8 @@ void HaMqtt::Run() {
             last_volume = -1;
             last_brightness = -1;
             last_mic_gain = -1;
+            last_vcom = -1;
+            last_gamma = -1;
         }
 
         if (rediscover_) {
@@ -356,6 +399,17 @@ void HaMqtt::Run() {
             if (g != last_mic_gain) {
                 last_mic_gain = g;
                 Pub("mic_gain", std::to_string(g));
+            }
+        }
+
+        if (RsaLcd::available()) {
+            if (RsaLcd::vcom() != last_vcom) {
+                last_vcom = RsaLcd::vcom();
+                Pub("lcd_vcom", std::to_string(last_vcom));
+            }
+            if (RsaLcd::gamma() != last_gamma) {
+                last_gamma = RsaLcd::gamma();
+                Pub("lcd_gamma", std::to_string(last_gamma));
             }
         }
 

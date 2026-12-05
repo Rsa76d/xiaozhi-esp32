@@ -11,6 +11,7 @@
 #include "power_save_timer.h"
 #include "ha_mqtt.h"
 #include "rsa_codec.h"
+#include "rsa_lcd.h"
 #include "meadow_bg.h"
 
 LV_FONT_DECLARE(font_noto_sans_basic_14_1);
@@ -323,6 +324,7 @@ private:
             for (const auto& c : kSt7735Init) {
                 esp_lcd_panel_io_tx_param(panel_io, c.cmd, c.len ? c.data : nullptr, c.len);
             }
+            RsaLcd::Attach(panel_io);  // v16: saved VCOM / gamma, tunable from HA
         }
 #endif
 #ifdef  LCD_TYPE_GC9A01_SERIAL
