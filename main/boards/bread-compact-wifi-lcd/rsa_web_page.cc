@@ -40,11 +40,17 @@ progress{width:100%}
 <section><h2>Керування</h2>
 <div class="row"><label>Гучність</label><input type="range" min="0" max="100" data-k="volume"><output></output></div>
 <div class="row"><label>Яскравість</label><input type="range" min="0" max="100" data-k="brightness"><output></output></div>
-<div class="row"><label>Підсилення мікр., дБ</label><input type="range" min="0" max="24" data-k="mic_gain"><output></output></div>
 <div class="row"><label>Контраст</label><input type="range" min="0" max="100" step="5" data-k="contrast"><output></output></div>
 <div class="row"><label>VCOM</label><input type="range" min="0" max="63" data-k="vcom"><output></output></div>
 <div class="row"><label>Гама-крива</label><input type="range" min="1" max="4" data-k="gamma"><output></output></div>
 </section>
+
+<section><h2>Мікрофон</h2>
+<div class="row"><label>Чутливість, дБ</label><input type="range" min="0" max="24" data-k="mic_gain"><output></output></div>
+<div class="row"><label>Поріг «Jarvis», %</label><input type="range" min="0" max="95" step="5" data-k="wake_thr"><output></output></div>
+<div class="row"><label>Шумодав</label><input type="checkbox" id="ns" onchange="setv('ns',this.checked?1:0)"></div>
+<div class="row"><label>АРП</label><input type="checkbox" id="agc" onchange="setv('agc',this.checked?1:0)"></div>
+<div class="note">Поріг: менше — чутливіше (але більше хибних спрацювань), 0 — стандарт моделі. Усе діє одразу.</div></section>
 
 <section><h2>Еквалайзер</h2>
 <div id="eq" class="eq"></div>
@@ -85,11 +91,8 @@ progress{width:100%}
 <div class="row"><label>Денна тема, год</label><input type="number" id="day_from" min="0" max="23"> — <input type="number" id="day_to" min="0" max="24"></div>
 <div class="row"><label>Притухання, с</label><input type="number" id="dim" min="5" max="3600"></div>
 <div class="row"><label>Вимкнення екрана, с</label><input type="number" id="off" min="-1" max="86400"></div>
-<div class="row"><label>Шумодав</label><input type="checkbox" id="ns"></div>
-<div class="row"><label>АРП мікрофона</label><input type="checkbox" id="agc"></div>
-<div class="row"><label>Поріг «Jarvis», %</label><input type="number" id="thr" min="0" max="95" placeholder="0 = стандарт"></div>
 <div class="row"><label>Чутливість «Jarvis»</label><select id="wake"><option value="90">звичайна</option><option value="95">висока</option></select></div>
-<div class="note">Години теми діють одразу; таймери екрана, чутливість, шумодав, АРП і поріг — після перезавантаження. Поріг: менше = чутливіше (і більше хибних спрацювань), 0 = стандарт. −1 = не вимикати.</div>
+<div class="note">Години теми діють одразу; таймери екрана й чутливість — після перезавантаження. −1 = не вимикати.</div>
 <div class="btns"><button onclick="savePrefs()">Зберегти</button><button class="sec" onclick="savePrefs(1)">Зберегти і перезавантажити</button></div></section>
 
 <section><h2>Home Assistant (MQTT)</h2>
@@ -135,22 +138,22 @@ function setv(k,v){return post('/api/set?k='+k+'&v='+v)}
 function fmtUp(s){const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return (d?d+' д ':'')+h+' год '+m+' хв'}
 document.querySelectorAll('input[data-k]').forEach(el=>{const o=el.nextElementSibling;
  el.oninput=()=>{o.textContent=el.value;busy[el.dataset.k]=Date.now()};
- el.onchange=()=>{setv(el.dataset.k,el.value);busy[el.dataset.k]=Date.now()}});
+ el.onchange=()=>{setv(el.dataset.k=='wake_thr'?'thr':el.dataset.k,el.value);busy[el.dataset.k]=Date.now()}});
 async function poll(){if(uploading)return;try{const s=await (await fetch('/api/status'+(first?'?full=1':''))).json();
  $('tleft').textContent=s.timer?'Залишилось '+s.timer:'Таймер не запущено';
  $('ver').textContent=s.version;$('fwv').textContent=s.version;$('state').textContent=s.state;$('wifi').textContent=s.ssid+' ('+s.rssi+' dBm)';$('ip').textContent=s.ip;
  $('up').textContent=fmtUp(s.uptime);$('mem').textContent=Math.round(s.heap/1024)+' КБ RAM, '+Math.round(s.psram/1024)+' КБ PSRAM';
- $('ml').style.width=(s.mic_level||0)+'%';$('sl').style.width=(s.spk_level||0)+'%';
+ $('ml').style.width=(s.mic_level||0)+'%';if(!busy.ns)$('ns').checked=!!s.mic_ns;if(!busy.agc)$('agc').checked=!!s.mic_agc;$('sl').style.width=(s.spk_level||0)+'%';
  document.querySelectorAll('input[data-k]').forEach(el=>{const k=el.dataset.k;if(s[k]===undefined){el.parentElement.style.display='none';return}
   if(!busy[k]||Date.now()-busy[k]>3000){el.value=s[k];el.nextElementSibling.textContent=s[k]}});
- if(first){first=false;$('day_from').value=s.day_from;$('day_to').value=s.day_to;$('dim').value=s.dim_s;$('off').value=s.off_s;$('wake').value=s.wake_mode;$('ns').checked=!!s.mic_ns;$('agc').checked=!!s.mic_agc;$('thr').value=s.wake_thr;
+ if(first){first=false;$('day_from').value=s.day_from;$('day_to').value=s.day_to;$('dim').value=s.dim_s;$('off').value=s.off_s;$('wake').value=s.wake_mode;
   $('m_en').checked=s.mqtt_enabled;$('m_host').value=s.mqtt_host;$('m_port').value=s.mqtt_port;$('m_user').value=s.mqtt_user;
   $('n_en').checked=s.sip_en;$('n_ip').value=s.sip_ip||s.ip;$('n_mask').value=s.sip_mask;$('n_gw').value=s.sip_gw;$('n_dns').value=s.sip_dns}
 }catch(e){$('state').textContent='немає зв\'язку'}}
 async function pollLog(){if(!$('lp').checked||uploading)return;try{const r=await fetch('/api/log?from='+logFrom);const t=await r.text();
  logFrom=+r.headers.get('X-Next')||logFrom;if(t){const atEnd=logEl.scrollTop+logEl.clientHeight>=logEl.scrollHeight-20;
  logEl.textContent=(logEl.textContent+t.replace(/\x1b\[[0-9;]*m/g,'')).slice(-40000);if(atEnd)logEl.scrollTop=logEl.scrollHeight}}catch(e){}}
-async function savePrefs(rb){const q=['day_from','day_to','dim','off','wake','thr'].map(k=>k+'='+($(k).value||0)).join('&')+'&ns='+($('ns').checked?1:0)+'&agc='+($('agc').checked?1:0);
+async function savePrefs(rb){const q=['day_from','day_to','dim','off','wake'].map(k=>k+'='+$(k).value).join('&');
  msg(await post('/api/prefs?'+q)=='ok'?'Збережено':'Помилка');if(rb)setTimeout(()=>post('/api/reboot'),500)}
 async function saveMqtt(){const p=new URLSearchParams({enabled:$('m_en').checked?1:0,host:$('m_host').value,port:$('m_port').value,user:$('m_user').value,pass:$('m_pass').value});
  msg(await post('/api/mqtt',p.toString(),1))}

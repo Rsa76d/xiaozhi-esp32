@@ -300,6 +300,12 @@ esp_err_t SetPost(httpd_req_t* req) {
             lv_obj_invalidate(lv_screen_active());
             lv_obj_invalidate(lv_layer_top());
         });
+    } else if (key == "ns") {
+        RsaPrefs::SetNs(v != 0);
+    } else if (key == "agc") {
+        RsaPrefs::SetAgc(v != 0);
+    } else if (key == "thr") {
+        RsaPrefs::SetWakeThr(v);
     } else if (key == "wake") {
         app.Schedule([]() {
             auto& a = Application::GetInstance();
@@ -316,8 +322,6 @@ esp_err_t PrefsPost(httpd_req_t* req) {
     RsaPrefs::Save(QueryInt(req, "day_from", RsaPrefs::day_from), QueryInt(req, "day_to", RsaPrefs::day_to),
                    QueryInt(req, "dim", RsaPrefs::dim_s), QueryInt(req, "off", RsaPrefs::off_s),
                    QueryInt(req, "wake", RsaPrefs::wake_mode));
-    RsaPrefs::SaveMic(QueryInt(req, "ns", RsaPrefs::mic_ns), QueryInt(req, "agc", RsaPrefs::mic_agc),
-                      QueryInt(req, "thr", RsaPrefs::wake_thr));
     return httpd_resp_sendstr(req, "ok");
 }
 

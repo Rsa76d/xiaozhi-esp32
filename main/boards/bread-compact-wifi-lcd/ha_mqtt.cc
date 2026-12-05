@@ -9,6 +9,7 @@
 #include "rsa_codec.h"
 #include "rsa_lcd.h"
 #include "rsa_web.h"
+#include "rsa_prefs.h"
 #include "display.h"
 
 #include <cJSON.h>
@@ -155,6 +156,9 @@ bool HaMqtt::Connect() {
     mqtt_->Subscribe(base_ + "/lcd_vcom/set");
     mqtt_->Subscribe(base_ + "/lcd_gamma/set");
     mqtt_->Subscribe(base_ + "/lcd_contrast/set");
+    mqtt_->Subscribe(base_ + "/wake_thr/set");
+    mqtt_->Subscribe(base_ + "/mic_ns/set");
+    mqtt_->Subscribe(base_ + "/mic_agc/set");
     mqtt_->Subscribe("homeassistant/status");
     rediscover_ = true;
     return true;
@@ -191,6 +195,13 @@ void HaMqtt::HandleMessage(const std::string& topic, const std::string& payload)
                 codec->SetMicGainDb(db);
             }
         });
+    } else if (topic == base_ + "/wake_thr/set") {
+        int v = atoi(payload.c_str());
+        app.Schedule([v]() { RsaPrefs::SetWakeThr(v); });
+    } else if (topic == base_ + "/mic_ns/set" || topic == base_ + "/mic_agc/set") {
+        const bool on = payload == "ON";
+        const bool ns = topic == base_ + "/mic_ns/set";
+        app.Schedule([on, ns]() { ns ? RsaPrefs::SetNs(on) : RsaPrefs::SetAgc(on); });
     } else if (topic == base_ + "/lcd_contrast/set") {
         int v = std::clamp(atoi(payload.c_str()), 0, 100);
         app.Schedule([v]() {
@@ -297,6 +308,26 @@ void HaMqtt::PublishDiscovery() {
     cJSON_AddStringToObject(c, "unit_of_measurement", "dB");
     send("number", "mic_gain", c);
 
+    c = entity("number", "wake_thr", "Wake word threshold", "mdi:account-voice");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/wake_thr").c_str());
+    cJSON_AddStringToObject(c, "command_topic", (base_ + "/wake_thr/set").c_str());
+    cJSON_AddNumberToObject(c, "min", 0);
+    cJSON_AddNumberToObject(c, "max", 95);
+    cJSON_AddNumberToObject(c, "step", 5);
+    cJSON_AddStringToObject(c, "unit_of_measurement", "%");
+    cJSON_AddStringToObject(c, "mode", "slider");
+    send("number", "wake_thr", c);
+
+    c = entity("switch", "mic_ns", "Noise suppression", "mdi:microphone-settings");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/mic_ns").c_str());
+    cJSON_AddStringToObject(c, "command_topic", (base_ + "/mic_ns/set").c_str());
+    send("switch", "mic_ns", c);
+
+    c = entity("switch", "mic_agc", "Mic AGC", "mdi:tune-vertical");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/mic_agc").c_str());
+    cJSON_AddStringToObject(c, "command_topic", (base_ + "/mic_agc/set").c_str());
+    send("switch", "mic_agc", c);
+
     if (RsaLcd::available()) {
         c = entity("number", "lcd_vcom", "LCD contrast (VCOM)", "mdi:contrast-box");
         cJSON_AddStringToObject(c, "state_topic", (base_ + "/lcd_vcom").c_str());
@@ -355,6 +386,9 @@ void HaMqtt::PublishAll() {
     if (auto codec = RsaCodec()) {
         Pub("mic_gain", std::to_string(codec->mic_gain_db()));
     }
+    Pub("wake_thr", std::to_string(RsaPrefs::wake_thr.load()));
+    Pub("mic_ns", RsaPrefs::mic_ns.load() ? "ON" : "OFF");
+    Pub("mic_agc", RsaPrefs::mic_agc.load() ? "ON" : "OFF");
     if (RsaLcd::available()) {
         Pub("lcd_vcom", std::to_string(RsaLcd::vcom()));
         Pub("lcd_gamma", std::to_string(RsaLcd::gamma()));
@@ -377,6 +411,7 @@ void HaMqtt::Run() {
     int last_vcom = -1;
     int last_gamma = -1;
     int last_contrast = -1;
+    int last_mic = -1;
     int tick = 0;
     int retry_wait = 0;
 
@@ -401,6 +436,7 @@ void HaMqtt::Run() {
             last_vcom = -1;
             last_gamma = -1;
             last_contrast = -1;
+            last_mic = -1;
         }
 
         if (rediscover_) {
@@ -447,6 +483,15 @@ void HaMqtt::Run() {
             if (RsaLcd::vcom() != last_vcom) {
                 last_vcom = RsaLcd::vcom();
                 Pub("lcd_vcom", std::to_string(last_vcom));
+            }
+            {
+                int mic = RsaPrefs::wake_thr.load() * 4 + RsaPrefs::mic_ns.load() * 2 + RsaPrefs::mic_agc.load();
+                if (mic != last_mic) {
+                    last_mic = mic;
+                    Pub("wake_thr", std::to_string(RsaPrefs::wake_thr.load()));
+                    Pub("mic_ns", RsaPrefs::mic_ns.load() ? "ON" : "OFF");
+                    Pub("mic_agc", RsaPrefs::mic_agc.load() ? "ON" : "OFF");
+                }
             }
             if (tick % 20 == 0) {
                 std::string ip = WifiManager::GetInstance().GetIpAddress();

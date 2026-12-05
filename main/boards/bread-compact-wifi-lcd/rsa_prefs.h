@@ -2,6 +2,7 @@
 #pragma once
 
 #include "settings.h"
+#include "engines/rsa_afe_hooks.h"
 
 #include <algorithm>
 #include <atomic>
@@ -31,6 +32,23 @@ public:
         mic_ns = s.GetInt("mic_ns", 0) != 0;
         mic_agc = s.GetInt("mic_agc", 0) != 0;
         wake_thr = s.GetInt("wake_thr", 0);
+    }
+
+    // Live (applied to the running AFE at once) and saved for the next boot.
+    static void SetNs(bool on) {
+        mic_ns = on;
+        RsaAfeSetNs(on);
+        Settings("rsa", true).SetInt("mic_ns", on);
+    }
+    static void SetAgc(bool on) {
+        mic_agc = on;
+        RsaAfeSetAgc(on);
+        Settings("rsa", true).SetInt("mic_agc", on);
+    }
+    static void SetWakeThr(int pct) {
+        wake_thr = (pct >= 40 && pct <= 95) ? pct : 0;
+        RsaAfeSetWakeThreshold(wake_thr);
+        Settings("rsa", true).SetInt("wake_thr", wake_thr);
     }
 
     static void SaveMic(int ns, int agc, int thr) {
