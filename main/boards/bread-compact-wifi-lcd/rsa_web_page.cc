@@ -85,7 +85,7 @@ progress{width:100%}
 <div class="btns"><button class="sec" onclick="logEl.textContent=''">Очистити</button><label><input type="checkbox" id="lp" checked> оновлювати</label></div></section>
 </main><div id="msg"></div>
 <script>
-const $=id=>document.getElementById(id),logEl=$('log');let busy={},first=true,logFrom=0;
+const $=id=>document.getElementById(id),logEl=$('log');let busy={},first=true,logFrom=0,uploading=false;
 function msg(t){const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(m._t);m._t=setTimeout(()=>m.style.display='none',3000)}
 function pw(){return $('pw').value||'robik'}
 async function post(u,body,pass){const h={};if(pass)h['X-Pass']=pw();if(body)h['Content-Type']='application/x-www-form-urlencoded';
@@ -95,7 +95,7 @@ function fmtUp(s){const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.
 document.querySelectorAll('input[data-k]').forEach(el=>{const o=el.nextElementSibling;
  el.oninput=()=>{o.textContent=el.value;busy[el.dataset.k]=Date.now()};
  el.onchange=()=>{setv(el.dataset.k,el.value);busy[el.dataset.k]=Date.now()}});
-async function poll(){try{const s=await (await fetch('/api/status')).json();
+async function poll(){if(uploading)return;try{const s=await (await fetch('/api/status')).json();
  $('ver').textContent=s.version;$('fwv').textContent=s.version;$('state').textContent=s.state;$('wifi').textContent=s.ssid+' ('+s.rssi+' dBm)';$('ip').textContent=s.ip;
  $('up').textContent=fmtUp(s.uptime);$('mem').textContent=Math.round(s.heap/1024)+' КБ RAM, '+Math.round(s.psram/1024)+' КБ PSRAM';
  $('ml').style.width=(s.mic_level||0)+'%';$('sl').style.width=(s.spk_level||0)+'%';
@@ -105,7 +105,7 @@ async function poll(){try{const s=await (await fetch('/api/status')).json();
   $('m_en').checked=s.mqtt_enabled;$('m_host').value=s.mqtt_host;$('m_port').value=s.mqtt_port;$('m_user').value=s.mqtt_user;
   $('n_en').checked=s.sip_en;$('n_ip').value=s.sip_ip||s.ip;$('n_mask').value=s.sip_mask;$('n_gw').value=s.sip_gw;$('n_dns').value=s.sip_dns}
 }catch(e){$('state').textContent='немає зв\'язку'}}
-async function pollLog(){if(!$('lp').checked)return;try{const r=await fetch('/api/log?from='+logFrom);const t=await r.text();
+async function pollLog(){if(!$('lp').checked||uploading)return;try{const r=await fetch('/api/log?from='+logFrom);const t=await r.text();
  logFrom=+r.headers.get('X-Next')||logFrom;if(t){const atEnd=logEl.scrollTop+logEl.clientHeight>=logEl.scrollHeight-20;
  logEl.textContent=(logEl.textContent+t.replace(/\x1b\[[0-9;]*m/g,'')).slice(-40000);if(atEnd)logEl.scrollTop=logEl.scrollHeight}}catch(e){}}
 async function savePrefs(rb){const q=['day_from','day_to','dim','off','wake'].map(k=>k+'='+$(k).value).join('&');
@@ -116,8 +116,8 @@ async function saveNet(){const p=new URLSearchParams({en:$('n_en').checked?1:0,i
  msg(await post('/api/net',p.toString(),1))}
 async function chPass(){msg(await post('/api/pass','new='+encodeURIComponent($('pw2').value),1))}
 function ota(){const f=$('fw').files[0];if(!f)return msg('Оберіть файл');if(!/app/.test(f.name)&&!confirm('Назва без "app". Точно app-образ?'))return;
- const x=new XMLHttpRequest(),p=$('pr');p.style.display='block';x.open('POST','/api/ota');x.setRequestHeader('X-Pass',pw());
- x.upload.onprogress=e=>{if(e.lengthComputable)p.value=e.loaded*100/e.total};x.onload=()=>{msg(x.responseText);p.style.display='none'};
- x.onerror=()=>{p.style.display='none';msg('Помилка зв\'язку — оновлення перервано')};x.send(f)}
+ uploading=true;const x=new XMLHttpRequest(),p=$('pr');p.style.display='block';x.open('POST','/api/ota');x.setRequestHeader('X-Pass',pw());
+ x.upload.onprogress=e=>{if(e.lengthComputable)p.value=e.loaded*100/e.total};x.onload=()=>{uploading=false;msg(x.responseText);p.style.display='none'};
+ x.onerror=()=>{uploading=false;p.style.display='none';msg('Помилка зв\'язку — оновлення перервано')};x.send(f)}
 poll();pollLog();setInterval(poll,1500);setInterval(pollLog,2500);
 </script></body></html>)HTML";
