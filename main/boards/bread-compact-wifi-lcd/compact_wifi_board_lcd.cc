@@ -298,6 +298,33 @@ private:
         esp_lcd_panel_invert_color(panel, DISPLAY_INVERT_COLOR);
         esp_lcd_panel_swap_xy(panel, DISPLAY_SWAP_XY);
         esp_lcd_panel_mirror(panel, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y);
+#ifdef CONFIG_LCD_ST7735_128X160
+        // rsa v15: native ST7735S frame-rate / power / VCOM / gamma tables.
+        // The ST7789 driver leaves these at power-on defaults -> washed-out picture.
+        {
+            struct Cmd { uint8_t cmd; uint8_t data[16]; uint8_t len; };
+            static const Cmd kSt7735Init[] = {
+                {0xB1, {0x01, 0x2C, 0x2D}, 3},                    // FRMCTR1
+                {0xB2, {0x01, 0x2C, 0x2D}, 3},                    // FRMCTR2
+                {0xB3, {0x01, 0x2C, 0x2D, 0x01, 0x2C, 0x2D}, 6},  // FRMCTR3
+                {0xB4, {0x07}, 1},                                // INVCTR
+                {0xC0, {0xA2, 0x02, 0x84}, 3},                    // PWCTR1
+                {0xC1, {0xC5}, 1},                                // PWCTR2
+                {0xC2, {0x0A, 0x00}, 2},                          // PWCTR3
+                {0xC3, {0x8A, 0x2A}, 2},                          // PWCTR4
+                {0xC4, {0x8A, 0xEE}, 2},                          // PWCTR5
+                {0xC5, {0x0E}, 1},                                // VMCTR1 (VCOM)
+                {0xE0, {0x02, 0x1C, 0x07, 0x12, 0x37, 0x32, 0x29, 0x2D,
+                        0x29, 0x25, 0x2B, 0x39, 0x00, 0x01, 0x03, 0x10}, 16},  // GMCTRP1
+                {0xE1, {0x03, 0x1D, 0x07, 0x06, 0x2E, 0x2C, 0x29, 0x2D,
+                        0x2E, 0x2E, 0x37, 0x3F, 0x00, 0x00, 0x02, 0x10}, 16},  // GMCTRN1
+                {0x13, {0}, 0},                                   // NORON
+            };
+            for (const auto& c : kSt7735Init) {
+                esp_lcd_panel_io_tx_param(panel_io, c.cmd, c.len ? c.data : nullptr, c.len);
+            }
+        }
+#endif
 #ifdef  LCD_TYPE_GC9A01_SERIAL
         panel_config.vendor_config = &gc9107_vendor_config;
 #endif
