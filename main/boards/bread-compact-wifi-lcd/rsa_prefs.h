@@ -3,6 +3,7 @@
 
 #include "settings.h"
 #include "engines/rsa_afe_hooks.h"
+#include "rsa_audio_stats.h"
 
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
@@ -36,6 +37,17 @@ public:
         mic_ns = s.GetInt("mic_ns", 0) != 0;
         mic_agc = s.GetInt("mic_agc", 0) != 0;
         wake_thr = s.GetInt("wake_thr", 0);
+        RsaAudio::prebuffer_ms = std::clamp<int>(s.GetInt("buf_ms", 180), 0, 600);
+        RsaAudio::barge_in = s.GetInt("barge", 1) != 0;
+    }
+
+    static void SetBufferMs(int ms) {
+        RsaAudio::prebuffer_ms = std::clamp(ms, 0, 600);
+        Settings("rsa", true).SetInt("buf_ms", RsaAudio::prebuffer_ms);
+    }
+    static void SetBargeIn(bool on) {
+        RsaAudio::barge_in = on;
+        Settings("rsa", true).SetInt("barge", on);
     }
 
     // Live (applied to the running AFE at once) and saved for the next boot.

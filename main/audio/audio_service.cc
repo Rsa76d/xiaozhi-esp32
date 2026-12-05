@@ -1,4 +1,5 @@
 #include "audio_service.h"
+#include "rsa_audio_stats.h"
 #include <esp_log.h>
 #include <cstring>
 
@@ -326,10 +327,29 @@ void AudioService::AudioInputTask() {
 void AudioService::AudioOutputTask() {
     while (true) {
         std::unique_lock<std::mutex> lock(audio_queue_mutex_);
+        // rsa: the playback queue ran dry right after an output -> a gap starts. Remember
+        // whether data was missing (network) or waiting undecoded (CPU).
+        if (audio_playback_queue_.empty() && rsa_gap_since_us_ == 0 &&
+            std::chrono::steady_clock::now() - last_output_time_ < std::chrono::milliseconds(80)) {
+            rsa_gap_since_us_ = esp_timer_get_time();
+            const bool data_waiting = !audio_decode_queue_.empty() || decode_in_flight_;
+            rsa_gap_type_ = data_waiting ? 2 : 1;
+            if (!data_waiting) {
+                rsa_rebuffer_ = true;  // refill the jitter buffer before playing on
+                rsa_rebuffer_since_us_ = 0;
+            }
+        }
         audio_queue_cv_.wait(
             lock, [this]() { return !audio_playback_queue_.empty() || service_stopped_.load(); });
         if (service_stopped_.load()) {
             break;
+        }
+        if (rsa_gap_since_us_ != 0) {
+            // A gap that ends within 1.5 s is a stutter inside one answer, not its end.
+            if (esp_timer_get_time() - rsa_gap_since_us_ < 1500000) {
+                (rsa_gap_type_ == 2 ? RsaAudio::underrun_cpu : RsaAudio::underrun_net)++;
+            }
+            rsa_gap_since_us_ = 0;
         }
 
         auto task = std::move(audio_playback_queue_.front());
@@ -381,18 +401,41 @@ void AudioService::AudioOutputTask() {
 void AudioService::OpusCodecTask() {
     while (true) {
         std::unique_lock<std::mutex> lock(audio_queue_mutex_);
-        audio_queue_cv_.wait(lock, [this]() {
-            return service_stopped_.load() || !audio_encode_queue_.empty() ||
-                   (!audio_decode_queue_.empty() &&
-                    audio_playback_queue_.size() < MAX_PLAYBACK_TASKS_IN_QUEUE);
-        });
+        // rsa: jitter buffer - after a reset / network gap hold decoding until enough audio
+        // is queued or the buffer time has passed since the first packet arrived.
+        auto decode_ready = [this]() {
+            if (audio_decode_queue_.empty() || audio_playback_queue_.size() >= MAX_PLAYBACK_TASKS_IN_QUEUE) {
+                return false;
+            }
+            const int buf_ms = RsaAudio::prebuffer_ms.load(std::memory_order_relaxed);
+            if (!rsa_rebuffer_ || buf_ms <= 0) {
+                return true;
+            }
+            const int64_t now = esp_timer_get_time();
+            if (rsa_rebuffer_since_us_ == 0) {
+                rsa_rebuffer_since_us_ = now;
+            }
+            if (static_cast<int>(audio_decode_queue_.size()) * OPUS_FRAME_DURATION_MS >= buf_ms ||
+                now - rsa_rebuffer_since_us_ >= static_cast<int64_t>(buf_ms) * 1000) {
+                rsa_rebuffer_ = false;
+                return true;
+            }
+            return false;
+        };
+        auto wake = [this, &decode_ready]() {
+            return service_stopped_.load() || !audio_encode_queue_.empty() || decode_ready();
+        };
+        if (rsa_rebuffer_ && !audio_decode_queue_.empty()) {
+            audio_queue_cv_.wait_for(lock, std::chrono::milliseconds(20), wake);  // buffering: poll
+        } else {
+            audio_queue_cv_.wait(lock, wake);
+        }
         if (service_stopped_.load()) {
             break;
         }
 
         /* Decode the audio from decode queue */
-        if (!audio_decode_queue_.empty() &&
-            audio_playback_queue_.size() < MAX_PLAYBACK_TASKS_IN_QUEUE) {
+        if (decode_ready()) {
             auto packet = std::move(audio_decode_queue_.front());
             audio_decode_queue_.pop_front();
             decode_in_flight_ = true;
@@ -804,6 +847,9 @@ void AudioService::ResetDecoder() {
     {
         std::lock_guard<std::mutex> lock(audio_queue_mutex_);
         ++playback_generation_;
+        rsa_rebuffer_ = true;
+        rsa_rebuffer_since_us_ = 0;
+        rsa_gap_since_us_ = 0;
         std::unique_lock<std::mutex> decoder_lock(decoder_mutex_);
         if (opus_decoder_ != nullptr) {
             esp_opus_dec_reset(opus_decoder_);

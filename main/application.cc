@@ -1,4 +1,5 @@
 #include "application.h"
+#include "rsa_audio_stats.h"
 #include "assets.h"
 #include "assets/lang_config.h"
 #include "audio_codec.h"
@@ -1087,7 +1088,9 @@ void Application::HandleStateChangedEvent() {
             if (listening_mode_ != kListeningModeRealtime) {
                 audio_service_.EnableVoiceProcessing(false);
                 // Only AFE wake word can be detected in speaking mode
-                audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
+                // rsa: optional - off saves CPU while the answer is played
+                audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord() &&
+                                                       RsaAudio::barge_in.load());
             }
             audio_service_.ResetDecoder();
             break;

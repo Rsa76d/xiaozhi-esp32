@@ -192,6 +192,11 @@ private:
     FixedQueue<AudioTask, MAX_ENCODE_TASKS_IN_QUEUE> audio_encode_queue_;
     FixedQueue<AudioTask, MAX_PLAYBACK_TASKS_IN_QUEUE> audio_playback_queue_;
     bool decode_in_flight_ = false;
+    // rsa: jitter buffer state and underrun tracking
+    bool rsa_rebuffer_ = true;
+    int64_t rsa_rebuffer_since_us_ = 0;
+    int64_t rsa_gap_since_us_ = 0;
+    int rsa_gap_type_ = 0;  // 1 = network, 2 = cpu
     bool output_in_flight_ = false;
     bool playback_drained_notified_ = true;
     uint32_t playback_generation_ = 0;

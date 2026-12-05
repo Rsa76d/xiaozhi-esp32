@@ -45,6 +45,13 @@ progress{width:100%}
 <div class="row"><label>Гама-крива</label><input type="range" min="1" max="4" data-k="gamma"><output></output></div>
 </section>
 
+<section><h2>Заїкання звуку</h2>
+<div class="g"><span>Розриви: мережа</span><span id="gnet">—</span><span>Розриви: процесор</span><span id="gcpu">—</span></div>
+<div class="row"><label>Буфер, мс</label><input type="range" min="0" max="600" step="60" data-k="buf"><output></output></div>
+<div class="row"><label>Перебивати «Jarvis»</label><input type="checkbox" id="barge" onchange="setv('barge',this.checked?1:0)"></div>
+<div class="btns"><button class="sec" onclick="setv('gapreset',1)">Скинути лічильники</button></div>
+<div class="note">«Мережа» — звук не встиг прийти з сервера (допоможе більший буфер). «Процесор» — звук прийшов, але колонка не встигла його обробити (допоможе вимкнути «Перебивати», шумодав/АРП, другу модель). Буфер діє одразу; більший буфер = трохи пізніший початок відповіді.</div></section>
+
 <section><h2>Мікрофон</h2>
 <div class="row"><label>Чутливість, дБ</label><input type="range" min="0" max="24" data-k="mic_gain"><output></output></div>
 <div class="row"><label>Поріг «Jarvis», %</label><input type="range" min="0" max="95" step="5" data-k="wake_thr"><output></output></div>
@@ -143,7 +150,7 @@ async function poll(){if(uploading)return;try{const s=await (await fetch('/api/s
  $('tleft').textContent=s.timer?'Залишилось '+s.timer:'Таймер не запущено';
  $('ver').textContent=s.version;$('fwv').textContent=s.version;$('state').textContent=s.state;$('wifi').textContent=s.ssid+' ('+s.rssi+' dBm)';$('ip').textContent=s.ip;
  $('up').textContent=fmtUp(s.uptime);$('mem').textContent=Math.round(s.heap/1024)+' КБ RAM, '+Math.round(s.psram/1024)+' КБ PSRAM';
- $('ml').style.width=(s.mic_level||0)+'%';if(!busy.ns)$('ns').checked=!!s.mic_ns;if(!busy.agc)$('agc').checked=!!s.mic_agc;$('sl').style.width=(s.spk_level||0)+'%';
+ $('ml').style.width=(s.mic_level||0)+'%';if(!busy.ns)$('ns').checked=!!s.mic_ns;$('gnet').textContent=s.gap_net;$('gcpu').textContent=s.gap_cpu;$('barge').checked=!!s.barge;if(!busy.agc)$('agc').checked=!!s.mic_agc;$('sl').style.width=(s.spk_level||0)+'%';
  document.querySelectorAll('input[data-k]').forEach(el=>{const k=el.dataset.k;if(s[k]===undefined){el.parentElement.style.display='none';return}
   if(!busy[k]||Date.now()-busy[k]>3000){el.value=s[k];el.nextElementSibling.textContent=s[k]}});
  if(first){first=false;$('day_from').value=s.day_from;$('day_to').value=s.day_to;$('dim').value=s.dim_s;$('off').value=s.off_s;$('wake').value=s.wake_mode;

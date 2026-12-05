@@ -217,6 +217,10 @@ esp_err_t StatusGet(httpd_req_t* req) {
     cJSON_AddNumberToObject(j, "mic_ns", RsaPrefs::mic_ns);
     cJSON_AddNumberToObject(j, "mic_agc", RsaPrefs::mic_agc);
     cJSON_AddNumberToObject(j, "wake_thr", RsaPrefs::wake_thr);
+    cJSON_AddNumberToObject(j, "buf", RsaAudio::prebuffer_ms.load());
+    cJSON_AddNumberToObject(j, "barge", RsaAudio::barge_in.load());
+    cJSON_AddNumberToObject(j, "gap_net", RsaAudio::underrun_net.load());
+    cJSON_AddNumberToObject(j, "gap_cpu", RsaAudio::underrun_cpu.load());
     cJSON_AddStringToObject(j, "timer", CountdownTimer::GetInstance().FormatRemaining().c_str());
     // v24: NVS (flash) is read only for the first, full request - flash reads pause both
     // CPU caches and could make the speech stutter while the page polls.
@@ -300,6 +304,13 @@ esp_err_t SetPost(httpd_req_t* req) {
             lv_obj_invalidate(lv_screen_active());
             lv_obj_invalidate(lv_layer_top());
         });
+    } else if (key == "buf") {
+        RsaPrefs::SetBufferMs(v);
+    } else if (key == "barge") {
+        RsaPrefs::SetBargeIn(v != 0);
+    } else if (key == "gapreset") {
+        RsaAudio::underrun_net = 0;
+        RsaAudio::underrun_cpu = 0;
     } else if (key == "ns") {
         RsaPrefs::SetNs(v != 0);
     } else if (key == "agc") {

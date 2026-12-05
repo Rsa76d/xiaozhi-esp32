@@ -144,7 +144,7 @@ public:
     void CreateMeters() {
         lv_obj_t* layer = lv_layer_top();
         mic_bar_ = CreateMeter(layer, LV_ALIGN_LEFT_MID, 2, lv_color_hex(0x30d158));
-        spk_bar_ = CreateMeter(layer, LV_ALIGN_RIGHT_MID, -2, lv_color_hex(0x0a84ff));
+        // v29: no speaker meter - it was hidden while speaking anyway (stutter fix)
         lv_timer_create([](lv_timer_t* t) {
             static_cast<HaSpiLcdDisplay*>(lv_timer_get_user_data(t))->OnMeterTick();
         }, 100, this);
@@ -163,10 +163,8 @@ public:
             meters_hidden_ = speaking;
             if (speaking) {
                 lv_obj_add_flag(mic_bar_, LV_OBJ_FLAG_HIDDEN);
-                lv_obj_add_flag(spk_bar_, LV_OBJ_FLAG_HIDDEN);
             } else {
                 lv_obj_remove_flag(mic_bar_, LV_OBJ_FLAG_HIDDEN);
-                lv_obj_remove_flag(spk_bar_, LV_OBJ_FLAG_HIDDEN);
             }
             if (auto refr = lv_display_get_refr_timer(lv_display_get_default())) {
                 lv_timer_set_period(refr, speaking ? 500 : LV_DEF_REFR_PERIOD);
@@ -176,7 +174,6 @@ public:
             return;
         }
         int mic = Decay(mic_shown_, RsaSimplexCodec::in_level.load(std::memory_order_relaxed));
-        int spk = Decay(spk_shown_, RsaSimplexCodec::out_level.load(std::memory_order_relaxed));
         auto state = Application::GetInstance().GetDeviceState();
         if (state != kDeviceStateSpeaking) {
             RsaSimplexCodec::out_level.store(0, std::memory_order_relaxed);
@@ -184,10 +181,6 @@ public:
         if (std::abs(mic - mic_shown_) >= 3 || (mic == 0 && mic_shown_ != 0)) {
             mic_shown_ = mic;
             lv_bar_set_value(mic_bar_, mic, LV_ANIM_OFF);
-        }
-        if (std::abs(spk - spk_shown_) >= 3 || (spk == 0 && spk_shown_ != 0)) {
-            spk_shown_ = spk;
-            lv_bar_set_value(spk_bar_, spk, LV_ANIM_OFF);
         }
     }
 
