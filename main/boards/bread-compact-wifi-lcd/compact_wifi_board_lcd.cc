@@ -118,46 +118,78 @@ public:
     }
     // rsa v14: level meters (left = mic, right = speaker) and time-sliced rendering:
     // while speaking the screen refreshes ~5 fps so audio gets the memory bus.
-    lv_obj_t* mic_bar_ = nullptr;
-    lv_obj_t* spk_bar_ = nullptr;
-    int mic_shown_ = 0;
-    int spk_shown_ = 0;
-    bool slow_refresh_ = false;
+    // v33: segmented VU meters (yoRadio style): blue blocks, white peak-hold block on top.
+    // Each block is its own opaque square object; only blocks that change get redrawn.
+    struct SegMeter {
+        static constexpr int kSegs = 12;
+        static constexpr int kW = 7, kH = 4, kGap = 2;
+        lv_obj_t* seg[kSegs] = {};
+        uint8_t state[kSegs] = {};  // 0 off, 1 lit, 2 peak
+        int level = 0;              // shown level, 0..kSegs (fast attack, slow release)
+        int peak = 0;               // peak-hold block, 0 = none
+        int hold = 0;               // ticks left before the peak starts falling
 
-    lv_obj_t* CreateMeter(lv_obj_t* parent, lv_align_t align, int x, lv_color_t color) {
-        lv_obj_t* bar = lv_bar_create(parent);
-        lv_obj_set_size(bar, 4, 64);
-        lv_obj_align(bar, align, x, 0);
-        lv_bar_set_range(bar, 0, 100);
-        lv_bar_set_value(bar, 0, LV_ANIM_OFF);
-        // v30: square, fully opaque bars on the screen itself -> LVGL sees they cover their
-        // area and does not re-blend the meadow image under them on every update.
-        lv_obj_set_style_radius(bar, 0, LV_PART_MAIN);
-        lv_obj_set_style_radius(bar, 0, LV_PART_INDICATOR);
-        lv_obj_set_style_bg_color(bar, lv_color_hex(0x202020), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(bar, color, LV_PART_INDICATOR);
-        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
-        lv_obj_remove_flag(bar, LV_OBJ_FLAG_CLICKABLE);
-        return bar;
-    }
+        void Create(lv_obj_t* parent, lv_align_t align, int x) {
+            const int total = kSegs * (kH + kGap) - kGap;
+            for (int i = 0; i < kSegs; i++) {
+                lv_obj_t* o = lv_obj_create(parent);
+                lv_obj_remove_style_all(o);
+                lv_obj_set_size(o, kW, kH);
+                // block 0 at the bottom
+                lv_obj_align(o, align, x, total / 2 - kH / 2 - i * (kH + kGap));
+                lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+                lv_obj_set_style_bg_color(o, Color(0), 0);
+                lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+                lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+                seg[i] = o;
+            }
+        }
+
+        static lv_color_t Color(int st) {
+            switch (st) {
+                case 1: return lv_color_hex(0x58b4f5);  // lit: light blue
+                case 2: return lv_color_hex(0xffffff);  // peak: white
+                default: return lv_color_hex(0x16283a); // off: dark blue
+            }
+        }
+
+        void Update(int percent) {  // percent 0..100
+            int target = (percent * kSegs + 50) / 100;
+            level = target >= level ? target : std::max(target, level - 1);
+            if (level >= peak) {
+                peak = level;
+                hold = 6;  // ~0.6 s
+            } else if (hold > 0) {
+                hold--;
+            } else {
+                peak--;
+            }
+            for (int i = 0; i < kSegs; i++) {
+                uint8_t st = i < level ? 1 : 0;
+                if (peak > 0 && i == peak - 1 && peak > level) st = 2;
+                if (peak > 0 && i == peak - 1 && peak == level) st = 2;  // top lit block shows as peak
+                if (st != state[i]) {
+                    state[i] = st;
+                    lv_obj_set_style_bg_color(seg[i], Color(st), 0);
+                }
+            }
+        }
+    };
+    SegMeter mic_meter_;
+    SegMeter spk_meter_;
+    bool slow_refresh_ = false;
 
     void CreateMeters() {
         lv_obj_t* layer = lv_screen_active();
-        mic_bar_ = CreateMeter(layer, LV_ALIGN_LEFT_MID, 2, lv_color_hex(0x30d158));
-        spk_bar_ = CreateMeter(layer, LV_ALIGN_RIGHT_MID, -2, lv_color_hex(0x0a84ff));
+        mic_meter_.Create(layer, LV_ALIGN_LEFT_MID, 2);
+        spk_meter_.Create(layer, LV_ALIGN_RIGHT_MID, -2);
         lv_timer_create([](lv_timer_t* t) {
             static_cast<HaSpiLcdDisplay*>(lv_timer_get_user_data(t))->OnMeterTick();
         }, 100, this);
     }
 
-    static int Decay(int shown, int level) {
-        // fast attack, slow release
-        return level >= shown ? level : std::max(level, shown - 8);
-    }
-
     void OnMeterTick() {  // runs in the LVGL task
-        // Both meters stay visible; while speaking the screen refreshes at most every 200 ms.
+        // While speaking the screen refreshes at most every 200 ms.
         const bool speaking = Application::GetInstance().GetDeviceState() == kDeviceStateSpeaking;
         if (speaking != slow_refresh_) {
             slow_refresh_ = speaking;
@@ -165,20 +197,11 @@ public:
                 lv_timer_set_period(refr, speaking ? 200 : LV_DEF_REFR_PERIOD);
             }
         }
-        int mic = Decay(mic_shown_, RsaSimplexCodec::in_level.load(std::memory_order_relaxed));
-        int spk = Decay(spk_shown_, RsaSimplexCodec::out_level.load(std::memory_order_relaxed));
-        auto state = Application::GetInstance().GetDeviceState();
-        if (state != kDeviceStateSpeaking) {
+        if (!speaking) {
             RsaSimplexCodec::out_level.store(0, std::memory_order_relaxed);
         }
-        if (std::abs(mic - mic_shown_) >= 3 || (mic == 0 && mic_shown_ != 0)) {
-            mic_shown_ = mic;
-            lv_bar_set_value(mic_bar_, mic, LV_ANIM_OFF);
-        }
-        if (std::abs(spk - spk_shown_) >= 3 || (spk == 0 && spk_shown_ != 0)) {
-            spk_shown_ = spk;
-            lv_bar_set_value(spk_bar_, spk, LV_ANIM_OFF);
-        }
+        mic_meter_.Update(RsaSimplexCodec::in_level.load(std::memory_order_relaxed));
+        spk_meter_.Update(RsaSimplexCodec::out_level.load(std::memory_order_relaxed));
     }
 
     void ApplyLowCostStyle() {
