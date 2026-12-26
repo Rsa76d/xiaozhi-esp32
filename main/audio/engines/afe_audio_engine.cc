@@ -1,3 +1,5 @@
+#include <cstdlib>
+#include <cmath>
 #include <algorithm>
 #include "settings.h"
 #include "rsa_afe_hooks.h"
@@ -510,29 +512,39 @@ void AfeAudioEngine::ProcessingTask() {
         if (bits & kWakeWordEnabled) {
             // rsa: count speech starts heard while waiting for the wake word
             static bool rsa_in_speech = false;
-            // v40: per-phrase journal - length, loudness and AFE backlog, so a missed
-            // wake word shows whether it was too quiet, the CPU lagged, or the model missed
+            // v41: per-phrase journal measured by us: length, peak level (dBFS) of the
+            // processed audio and the longest pause between AFE frames (CPU starvation)
             static int rsa_seg_frames = 0;
-            static float rsa_seg_vol = -100.0f, rsa_seg_busy = 0.0f;
+            static int rsa_seg_peak = 0;
+            static int64_t rsa_seg_gap = 0, rsa_last_fetch = 0;
             static uint32_t rsa_seg_det = 0;
+            const int64_t now_us = esp_timer_get_time();
+            const int64_t gap_ms = rsa_last_fetch ? (now_us - rsa_last_fetch) / 1000 : 0;
+            rsa_last_fetch = now_us;
             const bool speech = result->vad_state == VAD_SPEECH;
             if (speech && !rsa_in_speech) {
                 RsaWakeStats::speech++;
                 rsa_seg_frames = 0;
-                rsa_seg_vol = -100.0f;
-                rsa_seg_busy = 0.0f;
+                rsa_seg_peak = 0;
+                rsa_seg_gap = 0;
                 rsa_seg_det = RsaWakeStats::detections.load();
             }
             if (speech) {
                 rsa_seg_frames++;
-                rsa_seg_vol = std::max(rsa_seg_vol, result->data_volume);
-                rsa_seg_busy = std::max(rsa_seg_busy, result->ringbuff_free_pct);
+                const int n = result->data_size / 2;
+                for (int i = 0; i < n; i++) {
+                    rsa_seg_peak = std::max(rsa_seg_peak, std::abs(static_cast<int>(result->data[i])));
+                }
+                rsa_seg_gap = std::max(rsa_seg_gap, gap_ms);
             } else if (rsa_in_speech && rsa_seg_frames >= 8) {
-                const int ms = rsa_seg_frames * (result->data_size / 2) / 16;
+                const int frame_ms = (result->data_size / 2) / 16;
                 const bool woke = RsaWakeStats::detections.load() != rsa_seg_det;
-                ESP_LOGI(TAG, "rsa: phrase %d ms, peak %.0f dB, afe backlog %d%%%s, %s", ms, rsa_seg_vol,
-                         static_cast<int>(rsa_seg_busy * 100), rsa_seg_busy > 0.5f ? " (LAG)" : "",
-                         woke ? "WAKE" : "no wake");
+                const int dbfs = rsa_seg_peak > 0
+                                     ? static_cast<int>(20.0f * log10f(rsa_seg_peak / 32768.0f))
+                                     : -96;
+                ESP_LOGI(TAG, "rsa: phrase %d ms, peak %d dBFS, max frame gap %d ms%s, %s",
+                         rsa_seg_frames * frame_ms, dbfs, static_cast<int>(rsa_seg_gap),
+                         rsa_seg_gap > frame_ms * 3 ? " (LAG)" : "", woke ? "WAKE" : "no wake");
             }
             rsa_in_speech = speech;
             HandleWakeWordResult(result);
@@ -564,8 +576,7 @@ void AfeAudioEngine::HandleWakeWordResult(const afe_fetch_result_t* result) {
 
     last_detected_wake_word_ = wake_words_[model_index];
     RsaWakeStats::detections++;
-    ESP_LOGI(TAG, "rsa: wake word '%s' detected, %.0f dB, afe backlog %d%%", last_detected_wake_word_.c_str(),
-             result->data_volume, static_cast<int>(result->ringbuff_free_pct * 100));
+    ESP_LOGI(TAG, "rsa: wake word '%s' detected", last_detected_wake_word_.c_str());
     xEventGroupClearBits(event_group_, kWakeWordEnabled);
     // UpdateActiveState marks the AFE controls dirty; the next loop iteration
     // of ProcessingTask disables WakeNet via ApplyAfeControls.
