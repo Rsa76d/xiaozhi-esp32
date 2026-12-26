@@ -21,6 +21,13 @@
 #include "meadow_bg.h"  // 160x128 meadow, ST7735 only
 #define RSA_MEADOW 1
 #endif
+#ifdef CONFIG_LCD_ILI9341_320X240_RSA
+// rsa v35: 320x240 layout - heroine emoji, Japanese day/night backgrounds (from assets),
+// big 15-block meters, 2-line subtitles on a dark bar
+#define RSA_BIG_UI 1
+#include "assets.h"
+#include "emoji_collection.h"
+#endif
 
 LV_FONT_DECLARE(font_noto_sans_basic_14_1);
 #include "lvgl_theme.h"
@@ -111,6 +118,9 @@ public:
             lv_obj_align(status_label_, LV_ALIGN_CENTER, 9, 0);
         }
         ApplyLowCostStyle();
+#ifdef RSA_BIG_UI
+        ApplyBigLayout();
+#endif
         CreateMeters();
     }
     // rsa v13: cheaper rendering over the background image - opaque bars and
@@ -118,14 +128,50 @@ public:
     void SetTheme(Theme* theme) override {
         SpiLcdDisplay::SetTheme(theme);
         ApplyLowCostStyle();
+#ifdef RSA_BIG_UI
+        ApplyBigColors();
+#endif
     }
+#ifdef RSA_BIG_UI
+    void ApplyBigLayout() {
+        DisplayLockGuard lock(this);
+        const int lh = lv_font_get_line_height(lv_obj_get_style_text_font(lv_screen_active(), LV_PART_MAIN));
+        if (emoji_box_) lv_obj_align(emoji_box_, LV_ALIGN_CENTER, 0, -6);
+        if (bottom_bar_) lv_obj_set_height(bottom_bar_, lh * 2 + 8);
+        if (chat_message_label_) {
+            lv_obj_set_width(chat_message_label_, LV_HOR_RES - 16);
+            lv_obj_set_height(chat_message_label_, lh * 2);
+            lv_label_set_long_mode(chat_message_label_, LV_LABEL_LONG_DOT);
+        }
+        ApplyBigColors();
+    }
+    void ApplyBigColors() {
+        DisplayLockGuard lock(this);
+        const lv_color_t bar = lv_color_hex(0x0e1626), txt = lv_color_white();
+        for (lv_obj_t* o : {top_bar_, bottom_bar_}) {
+            if (o) {
+                lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+                lv_obj_set_style_bg_color(o, bar, 0);
+            }
+        }
+        for (lv_obj_t* o : {network_label_, status_label_, notification_label_, mute_label_,
+                            battery_label_, chat_message_label_}) {
+            if (o) lv_obj_set_style_text_color(o, txt, 0);
+        }
+    }
+#endif
     // rsa v14: level meters (left = mic, right = speaker) and time-sliced rendering:
     // while speaking the screen refreshes ~5 fps so audio gets the memory bus.
     // v33: segmented VU meters (yoRadio style): blue blocks, white peak-hold block on top.
     // Each block is its own opaque square object; only blocks that change get redrawn.
     struct SegMeter {
+#ifdef RSA_BIG_UI
+        static constexpr int kSegs = 15;
+        static constexpr int kW = 14, kH = 6, kGap = 3;
+#else
         static constexpr int kSegs = 12;
         static constexpr int kW = 7, kH = 4, kGap = 2;
+#endif
         lv_obj_t* seg[kSegs] = {};
         uint8_t state[kSegs] = {};  // 0 off, 1 lit, 2 peak
         int level = 0;              // shown level, 0..kSegs (fast attack, slow release)
@@ -141,14 +187,21 @@ public:
                 // block 0 at the bottom
                 lv_obj_align(o, align, x, total / 2 - kH / 2 - i * (kH + kGap));
                 lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
-                lv_obj_set_style_bg_color(o, Color(0), 0);
+                lv_obj_set_style_bg_color(o, Color(0, i), 0);
                 lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
                 lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
                 seg[i] = o;
             }
         }
 
-        static lv_color_t Color(int st) {
+        static lv_color_t Color(int st, int i) {
+#ifdef RSA_BIG_UI
+            if (st == 1) {  // lit: green -> yellow -> red, like a studio VU
+                return lv_color_hex(i < 9 ? 0x4cd964 : i < 12 ? 0xffcc33 : 0xff4d4d);
+            }
+#else
+            (void)i;
+#endif
             switch (st) {
                 case 1: return lv_color_hex(0x58b4f5);  // lit: light blue
                 case 2: return lv_color_hex(0xffffff);  // peak: white
@@ -173,7 +226,7 @@ public:
                 if (peak > 0 && i == peak - 1 && peak == level) st = 2;  // top lit block shows as peak
                 if (st != state[i]) {
                     state[i] = st;
-                    lv_obj_set_style_bg_color(seg[i], Color(st), 0);
+                    lv_obj_set_style_bg_color(seg[i], Color(st, i), 0);
                 }
             }
         }
@@ -184,8 +237,13 @@ public:
 
     void CreateMeters() {
         lv_obj_t* layer = lv_screen_active();
+#ifdef RSA_BIG_UI
+        mic_meter_.Create(layer, LV_ALIGN_LEFT_MID, 6);
+        spk_meter_.Create(layer, LV_ALIGN_RIGHT_MID, -6);
+#else
         mic_meter_.Create(layer, LV_ALIGN_LEFT_MID, 2);
         spk_meter_.Create(layer, LV_ALIGN_RIGHT_MID, -2);
+#endif
         lv_timer_create([](lv_timer_t* t) {
             static_cast<HaSpiLcdDisplay*>(lv_timer_get_user_data(t))->OnMeterTick();
         }, 100, this);
@@ -227,6 +285,43 @@ private:
     PowerSaveTimer* power_save_timer_ = nullptr;
     esp_timer_handle_t day_night_timer_ = nullptr;
     bool bg_applied_ = false;
+#ifdef RSA_BIG_UI
+    bool rsa_assets_loaded_ = false;
+
+    // rsa v35: heroine emoji + backgrounds live in the assets partition (cbin, mmapped flash,
+    // no PSRAM copy). Runs in the main task once the assets partition is mounted.
+    void LoadRsaAssets() {
+        if (rsa_assets_loaded_) return;
+        auto& assets = Assets::GetInstance();
+        void* p = nullptr;
+        size_t sz = 0;
+        if (!assets.GetAssetData("rsa_bg_day.cbin", p, sz)) return;
+        auto day = std::make_shared<LvglCBinImage>(p);
+        if (!assets.GetAssetData("rsa_bg_night.cbin", p, sz)) return;
+        auto night = std::make_shared<LvglCBinImage>(p);
+        static const char* kNames[] = {
+            "neutral", "happy", "laughing", "funny", "sad", "angry", "crying", "loving",
+            "embarrassed", "surprised", "shocked", "thinking", "winking", "cool", "relaxed",
+            "delicious", "kissy", "confident", "sleepy", "silly", "confused"};
+        auto emoji = std::make_shared<EmojiCollection>();
+        int n = 0;
+        for (const char* name : kNames) {
+            std::string file = std::string("rsa_emo_") + name + ".cbin";
+            if (assets.GetAssetData(file, p, sz)) {
+                emoji->AddEmoji(name, new LvglCBinImage(p));
+                n++;
+            }
+        }
+        auto& tm = LvglThemeManager::GetInstance();
+        if (auto t = tm.GetTheme("light")) { t->set_background_image(day); t->set_emoji_collection(emoji); }
+        if (auto t = tm.GetTheme("dark")) { t->set_background_image(night); t->set_emoji_collection(emoji); }
+        rsa_assets_loaded_ = true;
+        bg_applied_ = false;
+        ESP_LOGI(TAG, "rsa assets: %d emoji, day/night backgrounds", n);
+        if (auto cur = display_->GetTheme()) display_->SetTheme(cur);
+        display_->SetEmotion("neutral");
+    }
+#endif
 
     // rsa: meadow background, light theme by day (07-20), dark theme by night
     void InitializeMeadowBackground() {
@@ -242,6 +337,11 @@ private:
         esp_timer_create_args_t args = {};
         args.callback = [](void* arg) {
             auto self = static_cast<CompactWifiBoardLCD*>(arg);
+#ifdef RSA_BIG_UI
+            if (!self->rsa_assets_loaded_) {
+                Application::GetInstance().Schedule([self]() { self->LoadRsaAssets(); });
+            }
+#endif
             time_t now = time(nullptr);
             struct tm lt;
             localtime_r(&now, &lt);

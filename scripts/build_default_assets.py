@@ -520,6 +520,10 @@ def pack_assets_simple(target_path, include_path, out_file, assets_path, max_nam
         file_name = os.path.basename(file_path)
         file_size = os.path.getsize(file_path)
 
+        # rsa: keep every payload 4-byte aligned (after the 2-byte 0x5A5A prefix) so that
+        # LVGL images read straight from mmapped flash never take unaligned loads
+        while (len(merged_data) + 2) % 4:
+            merged_data.extend(b'\x00')
         file_info_list.append((file_name, len(merged_data), file_size, 0, 0))
         # Add 0x5A5A prefix to merged_data
         merged_data.extend(b'\x5A' * 2)
