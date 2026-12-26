@@ -140,6 +140,24 @@ public:
         DisplayLockGuard lock(this);
         const int lh = lv_font_get_line_height(lv_obj_get_style_text_font(lv_screen_active(), LV_PART_MAIN));
         if (emoji_box_) lv_obj_align(emoji_box_, LV_ALIGN_CENTER, 0, -6);
+        // v46 top bar: Wi-Fi left | state / clock centred in 140 px (90..230) | date right.
+        // Measured in noto_sans_basic_14: "Прослуховування..." 124 px, date 71 px.
+        if (status_label_) {
+            lv_obj_set_width(status_label_, 140);
+            lv_obj_align(status_label_, LV_ALIGN_CENTER, 0, 0);
+            lv_obj_set_style_text_align(status_label_, LV_TEXT_ALIGN_CENTER, 0);
+            lv_label_set_long_mode(status_label_, LV_LABEL_LONG_SCROLL_CIRCULAR);
+        }
+        if (notification_label_) {
+            lv_obj_set_width(notification_label_, 140);
+            lv_obj_align(notification_label_, LV_ALIGN_CENTER, 0, 0);
+        }
+        if (mute_label_ && !date_label_) {
+            date_label_ = lv_label_create(lv_obj_get_parent(mute_label_));
+            lv_obj_set_style_text_font(date_label_, &font_noto_sans_basic_14_1, 0);
+            lv_label_set_text(date_label_, "");
+            lv_obj_move_to_index(date_label_, 0);
+        }
         if (bottom_bar_) lv_obj_set_height(bottom_bar_, lh * 2 + 8);
         if (chat_message_label_) {
             lv_obj_set_width(chat_message_label_, LV_HOR_RES - 16);
@@ -148,6 +166,39 @@ public:
         }
         ApplyBigColors();
     }
+    lv_obj_t* date_label_ = nullptr;
+
+    // v46: centre shows HH:MM:SS when idle (state text otherwise), right shows the date;
+    // while a countdown runs it alternates 2 s timer / 2 s date instead of a blinking popup.
+    void UpdateStatusBar(bool update_all = false) override {
+        SpiLcdDisplay::UpdateStatusBar(update_all);
+        time_t now = time(nullptr);
+        struct tm tm_now;
+        localtime_r(&now, &tm_now);
+        if (tm_now.tm_year < 2025 - 1900) return;
+        if (Application::GetInstance().GetDeviceState() == kDeviceStateIdle) {
+            char clock[12];
+            strftime(clock, sizeof(clock), "%H:%M:%S", &tm_now);
+            SetStatus(clock);
+        }
+        char right[24];
+        bool timer = false;
+        auto& cd = CountdownTimer::GetInstance();
+        if (cd.IsRunning() && (now / 2) % 2 == 0) {
+            std::string r = cd.FormatRemaining();
+            if (!r.empty()) {
+                snprintf(right, sizeof(right), "Т %s", r.c_str());
+                timer = true;
+            }
+        }
+        if (!timer) strftime(right, sizeof(right), "%d.%m.%Y", &tm_now);
+        DisplayLockGuard lock(this);
+        if (date_label_) {
+            lv_label_set_text(date_label_, right);
+            lv_obj_set_style_text_color(date_label_, timer ? lv_color_hex(0xffcc33) : lv_color_white(), 0);
+        }
+    }
+
     void ApplyBigColors() {
         DisplayLockGuard lock(this);
         const lv_color_t bar = lv_color_hex(0x0e1626), txt = lv_color_white();
@@ -158,7 +209,7 @@ public:
             }
         }
         for (lv_obj_t* o : {network_label_, status_label_, notification_label_, mute_label_,
-                            battery_label_, chat_message_label_}) {
+                            battery_label_, chat_message_label_, date_label_}) {
             if (o) lv_obj_set_style_text_color(o, txt, 0);
         }
     }

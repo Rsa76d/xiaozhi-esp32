@@ -108,7 +108,12 @@ void CountdownTimer::Tick() {
         return;
     }
     // The status bar shows the clock while idle; a short notification overlays it.
+#ifndef CONFIG_LCD_ILI9341_320X240_RSA  // v46: the 320x240 top bar shows the countdown itself
     if (display && app.GetDeviceState() == kDeviceStateIdle) {
         display->ShowNotification("Таймер " + FormatSeconds(remaining), 1500);
     }
+#else
+    (void)display;
+    (void)remaining;
+#endif
 }
