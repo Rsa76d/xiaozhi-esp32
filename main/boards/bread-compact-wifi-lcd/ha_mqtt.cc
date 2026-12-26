@@ -353,6 +353,7 @@ void HaMqtt::PublishDiscovery() {
         cJSON_AddStringToObject(c, "mode", "box");
         send("number", "lcd_gamma", c);
 
+        if (RsaLcd::contrast_available()) {
         c = entity("number", "lcd_contrast", "LCD contrast", "mdi:contrast-circle");
         cJSON_AddStringToObject(c, "state_topic", (base_ + "/lcd_contrast").c_str());
         cJSON_AddStringToObject(c, "command_topic", (base_ + "/lcd_contrast/set").c_str());
@@ -361,6 +362,7 @@ void HaMqtt::PublishDiscovery() {
         cJSON_AddNumberToObject(c, "step", 5);
         cJSON_AddStringToObject(c, "mode", "slider");
         send("number", "lcd_contrast", c);
+        }
     }
 
     c = entity("button", "wake", "Wake up", "mdi:microphone");

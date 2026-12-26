@@ -466,7 +466,7 @@ private:
 #endif
 #ifdef CONFIG_LCD_ILI9341_320X240_RSA
         RsaLcd::Attach(panel_io, true);  // v37: gamma presets / VCOM offset, tunable from web + HA
-        RsaLcd::AttachPanel(panel);      // software contrast
+        // v38: no software contrast on 320x240 - the per-pixel LUT stole CPU from wake word
 #endif
 #ifdef  LCD_TYPE_GC9A01_SERIAL
         panel_config.vendor_config = &gc9107_vendor_config;

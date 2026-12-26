@@ -118,6 +118,7 @@ public:
     static int vcom() { return vcom_.load(); }
     static int gamma() { return gamma_.load(); }
     static bool available() { return io_ != nullptr; }
+    static bool contrast_available() { return orig_draw_ != nullptr; }
     static int gamma_max() { return ili_ ? kIliGammaSets : 4; }
 
 private:
