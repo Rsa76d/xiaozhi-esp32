@@ -199,6 +199,9 @@ public:
             if (st == 1) {  // lit: green -> yellow -> red, like a studio VU
                 return lv_color_hex(i < 9 ? 0x4cd964 : i < 12 ? 0xffcc33 : 0xff4d4d);
             }
+            if (st == 2) {  // v43: peak hold in bright cyan, stands out from green/yellow/red
+                return lv_color_hex(0x33e0ff);
+            }
 #else
             (void)i;
 #endif
