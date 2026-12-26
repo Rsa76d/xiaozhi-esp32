@@ -301,13 +301,13 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
     g_rsa_data = afe_data_;
     g_rsa_wakenet = wake_detector_ == WakeDetector::kWakeNet;
     {
-        int thr = rsa_mic.GetInt("wake_thr", 0);  // 0 = model default
+        int thr = rsa_mic.GetInt("wake_thr_a", 0);  // 0 = model default
         if (thr >= 40 && thr <= 95) {
             RsaAfeSetWakeThreshold(thr);
         }
     }
     ESP_LOGI(TAG, "rsa: ns=%d agc=%d wake_thr=%d", (int)rsa_mic.GetInt("mic_ns", 0),
-             (int)rsa_mic.GetInt("mic_agc", 0), (int)rsa_mic.GetInt("wake_thr", 0));
+             (int)rsa_mic.GetInt("mic_agc", 0), (int)rsa_mic.GetInt("wake_thr_a", 0));
     const char* detector = wake_detector_ == WakeDetector::kWakeNet
                                ? "WakeNet"
                                : (wake_detector_ == WakeDetector::kMultiNet ? "MultiNet" : "none");

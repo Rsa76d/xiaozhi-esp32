@@ -36,7 +36,7 @@ public:
         wake_mode = s.GetInt("wake_mode", 95) == 90 ? 90 : 95;
         mic_ns = s.GetInt("mic_ns", 0) != 0;
         mic_agc = s.GetInt("mic_agc", 0) != 0;
-        wake_thr = s.GetInt("wake_thr", 0);
+        wake_thr = s.GetInt("wake_thr_a", 0);
         RsaAudio::prebuffer_ms = std::clamp<int>(s.GetInt("buf_ms", 180), 0, 600);
         RsaAudio::barge_in = s.GetInt("barge", 1) != 0;
     }
@@ -73,7 +73,7 @@ public:
     static void SetWakeThr(int pct) {
         wake_thr = (pct >= 40 && pct <= 95) ? pct : 0;
         RsaAfeSetWakeThreshold(wake_thr);
-        Settings("rsa", true).SetInt("wake_thr", wake_thr);
+        Settings("rsa", true).SetInt("wake_thr_a", wake_thr);
     }
 
     static void SaveMic(int ns, int agc, int thr) {
@@ -83,7 +83,7 @@ public:
         Settings s("rsa", true);
         s.SetInt("mic_ns", mic_ns);
         s.SetInt("mic_agc", mic_agc);
-        s.SetInt("wake_thr", wake_thr);
+        s.SetInt("wake_thr_a", wake_thr);
     }
 
     static void Save(int from, int to, int dim, int off, int wake) {

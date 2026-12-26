@@ -53,13 +53,13 @@ progress{width:100%}
 <section><h2>Заїкання звуку</h2>
 <div class="g"><span>Розриви: мережа</span><span id="gnet">—</span><span>Розриви: процесор</span><span id="gcpu">—</span></div>
 <div class="row"><label>Буфер, мс</label><input type="range" min="0" max="600" step="60" data-k="buf"><output></output></div>
-<div class="row"><label>Перебивати «Jarvis»</label><input type="checkbox" id="barge" onchange="setv('barge',this.checked?1:0)"></div>
+<div class="row"><label>Перебивати «Alexa»</label><input type="checkbox" id="barge" onchange="setv('barge',this.checked?1:0)"></div>
 <div class="btns"><button class="sec" onclick="setv('gapreset',1)">Скинути лічильники</button></div>
 <div class="note">«Мережа» — звук не встиг прийти з сервера (допоможе більший буфер). «Процесор» — звук прийшов, але колонка не встигла його обробити (допоможе вимкнути «Перебивати», шумодав/АРП, другу модель). Буфер діє одразу; більший буфер = трохи пізніший початок відповіді.</div></section>
 
 <section><h2>Мікрофон</h2>
 <div class="row"><label>Чутливість, дБ</label><input type="range" min="0" max="24" data-k="mic_gain"><output></output></div>
-<div class="row"><label>Поріг «Jarvis», %</label><input type="range" min="0" max="95" step="5" data-k="wake_thr"><output></output></div>
+<div class="row"><label>Поріг «Alexa», %</label><input type="range" min="0" max="95" step="5" data-k="wake_thr"><output></output></div>
 <div class="row"><label>Шумодав</label><input type="checkbox" id="ns" onchange="setv('ns',this.checked?1:0)"></div>
 <div class="row"><label>АРП</label><input type="checkbox" id="agc" onchange="setv('agc',this.checked?1:0)"></div>
 <div class="note">Поріг: менше — чутливіше (але більше хибних спрацювань), 0 — стандарт моделі. Поріг і вимкнення діють одразу; увімкнення шумодава чи АРП перезавантажує колонку.</div></section>
@@ -82,7 +82,7 @@ progress{width:100%}
 <div class="row"><label>Текст</label><input type="text" id="r_text" placeholder="вимкнути пральку"></div>
 <div class="row"><label>Через, хв</label><input type="number" id="r_min" min="1" max="10080" placeholder="10"> або о <input type="text" id="r_at" placeholder="22:40" style="width:80px"></div>
 <div class="btns"><button onclick="remAdd()">Додати</button></div>
-<div class="note">Голосом: «Jarvis… нагадай через 10 хвилин вимкнути пральку».</div></section>
+<div class="note">Голосом: «Alexa… нагадай через 10 хвилин вимкнути пральку».</div></section>
 
 <section><h2>Новини (RSS)</h2>
 <div id="feeds"></div>
@@ -97,13 +97,13 @@ progress{width:100%}
 <div class="row"><label>MAC</label><input type="text" id="w_mac" placeholder="AA:BB:CC:DD:EE:FF"></div>
 <div class="row"><label>Broadcast</label><input type="text" id="w_bc" placeholder="255.255.255.255"></div>
 <div class="btns"><button onclick="wolAdd()">Додати комп'ютер</button></div>
-<div class="note">Голосом: «Jarvis… увімкни комп'ютер».</div></section>
+<div class="note">Голосом: «Alexa… увімкни комп'ютер».</div></section>
 
 <section><h2>Налаштування</h2>
 <div class="row"><label>Денна тема, год</label><input type="number" id="day_from" min="0" max="23"> — <input type="number" id="day_to" min="0" max="24"></div>
 <div class="row"><label>Притухання, с</label><input type="number" id="dim" min="5" max="3600"></div>
 <div class="row"><label>Вимкнення екрана, с</label><input type="number" id="off" min="-1" max="86400"></div>
-<div class="row"><label>Чутливість «Jarvis»</label><select id="wake"><option value="90">звичайна</option><option value="95">висока</option></select></div>
+<div class="row"><label>Чутливість «Alexa»</label><select id="wake"><option value="90">звичайна</option><option value="95">висока</option></select></div>
 <div class="note">Години теми діють одразу; таймери екрана й чутливість — після перезавантаження. −1 = не вимикати.</div>
 <div class="btns"><button onclick="savePrefs()">Зберегти</button><button class="sec" onclick="savePrefs(1)">Зберегти і перезавантажити</button></div></section>
 
