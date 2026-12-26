@@ -208,6 +208,7 @@ esp_err_t StatusGet(httpd_req_t* req) {
     if (RsaLcd::available()) {
         cJSON_AddNumberToObject(j, "vcom", RsaLcd::vcom());
         cJSON_AddNumberToObject(j, "gamma", RsaLcd::gamma());
+        cJSON_AddNumberToObject(j, "gamma_max", RsaLcd::gamma_max());
         cJSON_AddNumberToObject(j, "contrast", RsaLcd::contrast());
     }
     cJSON_AddNumberToObject(j, "day_from", RsaPrefs::day_from);

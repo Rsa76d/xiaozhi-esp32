@@ -348,7 +348,7 @@ void HaMqtt::PublishDiscovery() {
         cJSON_AddStringToObject(c, "state_topic", (base_ + "/lcd_gamma").c_str());
         cJSON_AddStringToObject(c, "command_topic", (base_ + "/lcd_gamma/set").c_str());
         cJSON_AddNumberToObject(c, "min", 1);
-        cJSON_AddNumberToObject(c, "max", 4);
+        cJSON_AddNumberToObject(c, "max", RsaLcd::gamma_max());
         cJSON_AddNumberToObject(c, "step", 1);
         cJSON_AddStringToObject(c, "mode", "box");
         send("number", "lcd_gamma", c);

@@ -157,7 +157,7 @@ async function poll(){if(uploading)return;try{const s=await (await fetch('/api/s
  $('up').textContent=fmtUp(s.uptime);$('mem').textContent=Math.round(s.heap/1024)+' КБ RAM, '+Math.round(s.psram/1024)+' КБ PSRAM';
  $('ml').style.width=(s.mic_level||0)+'%';if(!busy.ns)$('ns').checked=!!s.mic_ns;$('gnet').textContent=s.gap_net;$('wk_on').textContent=s.wk_on?'так':'ні';$('wk_sp').textContent=s.wk_speech;$('wk_det').textContent=s.wk_det;if(window.lastF!==undefined){$('wk_fps').textContent=Math.round((s.wk_frames-window.lastF)/((Date.now()-window.lastT)/1000))+' кадр/с'}window.lastF=s.wk_frames;window.lastT=Date.now();$('gcpu').textContent=s.gap_cpu;$('barge').checked=!!s.barge;if(!busy.agc)$('agc').checked=!!s.mic_agc;$('sl').style.width=(s.spk_level||0)+'%';
  document.querySelectorAll('input[data-k]').forEach(el=>{const k=el.dataset.k;if(s[k]===undefined){el.parentElement.style.display='none';return}
-  if(!busy[k]||Date.now()-busy[k]>3000){el.value=s[k];el.nextElementSibling.textContent=s[k]}});
+  if(s[k+'_max']!==undefined)el.max=s[k+'_max'];if(!busy[k]||Date.now()-busy[k]>3000){el.value=s[k];el.nextElementSibling.textContent=s[k]}});
  if(first){first=false;$('day_from').value=s.day_from;$('day_to').value=s.day_to;$('dim').value=s.dim_s;$('off').value=s.off_s;$('wake').value=s.wake_mode;
   $('m_en').checked=s.mqtt_enabled;$('m_host').value=s.mqtt_host;$('m_port').value=s.mqtt_port;$('m_user').value=s.mqtt_user;
   $('n_en').checked=s.sip_en;$('n_ip').value=s.sip_ip||s.ip;$('n_mask').value=s.sip_mask;$('n_gw').value=s.sip_gw;$('n_dns').value=s.sip_dns}
