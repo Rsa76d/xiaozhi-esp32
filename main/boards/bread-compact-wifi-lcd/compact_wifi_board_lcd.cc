@@ -17,7 +17,10 @@
 #include "rsa_static_ip.h"
 #include "feat_tools.h"
 #include "feat_timer.h"
-#include "meadow_bg.h"
+#if DISPLAY_WIDTH == 160 && DISPLAY_HEIGHT == 128
+#include "meadow_bg.h"  // 160x128 meadow, ST7735 only
+#define RSA_MEADOW 1
+#endif
 
 LV_FONT_DECLARE(font_noto_sans_basic_14_1);
 #include "lvgl_theme.h"
@@ -227,11 +230,13 @@ private:
 
     // rsa: meadow background, light theme by day (07-20), dark theme by night
     void InitializeMeadowBackground() {
+#ifdef RSA_MEADOW
         auto& tm = LvglThemeManager::GetInstance();
         auto day = std::make_shared<StaticRgb565Image>(kBgDay, 160, 128);
         auto night = std::make_shared<StaticRgb565Image>(kBgNight, 160, 128);
         if (auto t = tm.GetTheme("light")) t->set_background_image(day);
         if (auto t = tm.GetTheme("dark")) t->set_background_image(night);
+#endif
         // NOTE: do not call SetTheme() here - the UI is not set up yet (v9 crash).
 
         esp_timer_create_args_t args = {};

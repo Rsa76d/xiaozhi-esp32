@@ -1,0 +1,16 @@
+{
+    "type": "bread-compact-wifi-lcd",
+    "target": "esp32s3",
+    "builds": [
+        {
+            "name": "bread-compact-wifi-lcd-ili9341",
+            "sdkconfig_append": [
+                "CONFIG_LWIP_MAX_SOCKETS=16",
+                "CONFIG_SR_WN_WN9_ALEXA=y",
+                "CONFIG_SPIRAM_XIP_FROM_PSRAM=y",
+                "CONFIG_COMPILER_OPTIMIZATION_PERF=y",
+                "CONFIG_LCD_ILI9341_320X240_RSA=y"
+            ]
+        }
+    ]
+}
