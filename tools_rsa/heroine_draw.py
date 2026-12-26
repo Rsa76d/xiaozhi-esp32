@@ -456,6 +456,16 @@ EMOTIONS = {
     "sleepy": E(both(eye_line), "soft", lambda cr: mouth_o(cr, 3.5), (zzz,)),
     "silly": E(both(eye_star), "up", mouth_tongue),
 }
+# v44 animation frames (cropped into small patches, not used as emotions)
+ANIM = {
+    "anim_talk1": E(open_eyes(), "soft", lambda cr: mouth_open(cr)),
+    "anim_talk2": E(open_eyes(), "soft", lambda cr: mouth_open(cr, True)),
+    "anim_blink": E(both(eye_closed), "soft", mouth_smile),
+    "anim_look_l": E(open_eyes(1.0, look=-4), "soft", mouth_smile),
+    "anim_look_r": E(open_eyes(1.0, look=4), "soft", mouth_smile),
+}
+if os.environ.get("ANIM"):
+    EMOTIONS = ANIM
 
 
 def render(name, spec, size):

@@ -26,6 +26,9 @@
 // big 15-block meters, 2-line subtitles on a dark bar
 #define RSA_BIG_UI 1
 #include "assets.h"
+#include <vector>
+#include <memory>
+#include <esp_random.h>
 #include "emoji_collection.h"
 #endif
 
@@ -266,7 +269,87 @@ public:
         }
         mic_meter_.Update(RsaSimplexCodec::in_level.load(std::memory_order_relaxed));
         spk_meter_.Update(RsaSimplexCodec::out_level.load(std::memory_order_relaxed));
+#ifdef RSA_BIG_UI
+        Animate(speaking, RsaSimplexCodec::out_level.load(std::memory_order_relaxed));
+#endif
     }
+
+#ifdef RSA_BIG_UI
+    // v44: "alive" heroine - tiny opaque patches over the 150x150 emoji, so only a few hundred
+    // pixels are redrawn: mouth follows the speaker level, eyes blink and glance aside.
+    enum { kMouth1, kMouth2, kBlink, kLookL, kLookR, kAnimCount };
+    const lv_img_dsc_t* anim_[kAnimCount] = {};
+    lv_obj_t* mouth_ = nullptr;
+    lv_obj_t* eyes_ = nullptr;
+    int mouth_frame_ = 0;
+    int eye_frame_ = -1;
+    int eye_hold_ = 0;
+    int eye_next_ = 30;
+    std::atomic<bool> eyes_ok_{false};  // current emotion has the default open eyes
+
+public:
+    void SetAnimFrames(const lv_img_dsc_t* const* frames) {
+        DisplayLockGuard lock(this);
+        for (int i = 0; i < kAnimCount; i++) anim_[i] = frames[i];
+        if (!emoji_image_ || mouth_) return;
+        auto patch = [this](int x, int y) {
+            lv_obj_t* o = lv_image_create(emoji_image_);
+            lv_obj_set_pos(o, x, y);
+            lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+            return o;
+        };
+        mouth_ = patch(62, 100);
+        eyes_ = patch(38, 60);
+    }
+
+    bool SetEmotion(const char* emotion) override {
+        const bool ok = SpiLcdDisplay::SetEmotion(emotion);
+        eyes_ok_ = emotion && strcmp(emotion, "neutral") == 0;
+        return ok;
+    }
+
+private:
+    static int Rnd(int lo, int hi) { return lo + static_cast<int>(esp_random() % (hi - lo + 1)); }
+
+    void Show(lv_obj_t* o, const lv_img_dsc_t* src) {
+        if (src) {
+            lv_image_set_src(o, src);
+            lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    void Animate(bool speaking, int level) {  // LVGL task, every 100 ms
+        if (!mouth_ || !anim_[kMouth1]) return;
+        // mouth: closed (own emotion mouth) / half / open by speaker level
+        int m = !speaking || level < 8 ? 0 : level < 35 ? 1 : 2;
+        if (m != mouth_frame_) {
+            mouth_frame_ = m;
+            Show(mouth_, m == 0 ? nullptr : anim_[m == 1 ? kMouth1 : kMouth2]);
+        }
+        // eyes: only on the neutral face (other emotions draw their own eyes)
+        if (!eyes_ok_.load()) {
+            if (eye_frame_ != -1) { eye_frame_ = -1; Show(eyes_, nullptr); }
+            return;
+        }
+        if (eye_hold_ > 0) {
+            if (--eye_hold_ == 0) { eye_frame_ = -1; Show(eyes_, nullptr); eye_next_ = speaking ? Rnd(10, 25) : Rnd(30, 60); }
+            return;
+        }
+        if (--eye_next_ > 0) return;
+        int f = kBlink, hold = speaking ? 3 : 2;  // 0.2-0.3 s blink (screen is 5 fps while speaking)
+        if (speaking && Rnd(0, 2) > 0) {           // while talking: mostly glances aside
+            f = Rnd(0, 1) ? kLookL : kLookR;
+            hold = Rnd(6, 12);
+        }
+        eye_frame_ = f;
+        eye_hold_ = hold;
+        Show(eyes_, anim_[f]);
+    }
+public:
+#endif
 
     void ApplyLowCostStyle() {
         DisplayLockGuard lock(this);
@@ -321,6 +404,20 @@ private:
         rsa_assets_loaded_ = true;
         bg_applied_ = false;
         ESP_LOGI(TAG, "rsa assets: %d emoji, day/night backgrounds", n);
+        static const char* kAnim[] = {"rsa_mouth_1.cbin", "rsa_mouth_2.cbin", "rsa_blink.cbin",
+                                      "rsa_look_l.cbin", "rsa_look_r.cbin"};
+        static std::vector<std::unique_ptr<LvglCBinImage>> anim_imgs;
+        const lv_img_dsc_t* frames[5] = {};
+        bool all = true;
+        for (int i = 0; i < 5; i++) {
+            if (assets.GetAssetData(kAnim[i], p, sz)) {
+                anim_imgs.emplace_back(new LvglCBinImage(p));
+                frames[i] = anim_imgs.back()->image_dsc();
+            } else {
+                all = false;
+            }
+        }
+        if (all) static_cast<HaSpiLcdDisplay*>(display_)->SetAnimFrames(frames);
         if (auto cur = display_->GetTheme()) display_->SetTheme(cur);
         display_->SetEmotion("neutral");
     }
