@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "settings.h"
 #include "rsa_afe_hooks.h"
 #include "afe_audio_engine.h"
@@ -509,9 +510,29 @@ void AfeAudioEngine::ProcessingTask() {
         if (bits & kWakeWordEnabled) {
             // rsa: count speech starts heard while waiting for the wake word
             static bool rsa_in_speech = false;
+            // v40: per-phrase journal - length, loudness and AFE backlog, so a missed
+            // wake word shows whether it was too quiet, the CPU lagged, or the model missed
+            static int rsa_seg_frames = 0;
+            static float rsa_seg_vol = -100.0f, rsa_seg_busy = 0.0f;
+            static uint32_t rsa_seg_det = 0;
             const bool speech = result->vad_state == VAD_SPEECH;
             if (speech && !rsa_in_speech) {
                 RsaWakeStats::speech++;
+                rsa_seg_frames = 0;
+                rsa_seg_vol = -100.0f;
+                rsa_seg_busy = 0.0f;
+                rsa_seg_det = RsaWakeStats::detections.load();
+            }
+            if (speech) {
+                rsa_seg_frames++;
+                rsa_seg_vol = std::max(rsa_seg_vol, result->data_volume);
+                rsa_seg_busy = std::max(rsa_seg_busy, result->ringbuff_free_pct);
+            } else if (rsa_in_speech && rsa_seg_frames >= 8) {
+                const int ms = rsa_seg_frames * (result->data_size / 2) / 16;
+                const bool woke = RsaWakeStats::detections.load() != rsa_seg_det;
+                ESP_LOGI(TAG, "rsa: phrase %d ms, peak %.0f dB, afe backlog %d%%%s, %s", ms, rsa_seg_vol,
+                         static_cast<int>(rsa_seg_busy * 100), rsa_seg_busy > 0.5f ? " (LAG)" : "",
+                         woke ? "WAKE" : "no wake");
             }
             rsa_in_speech = speech;
             HandleWakeWordResult(result);
@@ -543,7 +564,8 @@ void AfeAudioEngine::HandleWakeWordResult(const afe_fetch_result_t* result) {
 
     last_detected_wake_word_ = wake_words_[model_index];
     RsaWakeStats::detections++;
-    ESP_LOGI(TAG, "rsa: wake word '%s' detected", last_detected_wake_word_.c_str());
+    ESP_LOGI(TAG, "rsa: wake word '%s' detected, %.0f dB, afe backlog %d%%", last_detected_wake_word_.c_str(),
+             result->data_volume, static_cast<int>(result->ringbuff_free_pct * 100));
     xEventGroupClearBits(event_group_, kWakeWordEnabled);
     // UpdateActiveState marks the AFE controls dirty; the next loop iteration
     // of ProcessingTask disables WakeNet via ApplyAfeControls.
