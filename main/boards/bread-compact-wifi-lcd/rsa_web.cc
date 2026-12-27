@@ -289,7 +289,9 @@ esp_err_t NetPost(httpd_req_t* req) {
 
 // v50: GET /api/cpu - per-core load and the busiest tasks since the previous request
 esp_err_t CpuGet(httpd_req_t* req) {
-    static std::map<std::string, uint32_t> prev;
+    // Keyed by xTaskNumber: unique per created task, so duplicate names
+    // (two mqtt_task) and tasks recreated on reconnect never mix counters.
+    static std::map<UBaseType_t, uint32_t> prev;
     static int64_t prev_us = 0;
     UBaseType_t n = uxTaskGetNumberOfTasks() + 4;
     std::vector<TaskStatus_t> st(n);
@@ -300,14 +302,16 @@ esp_err_t CpuGet(httpd_req_t* req) {
     struct Row { std::string name; double pct; int core; uint32_t stack; };
     std::vector<Row> rows;
     double idle[2] = {0, 0};
-    std::map<std::string, uint32_t> cur;
+    std::map<UBaseType_t, uint32_t> cur;
     for (UBaseType_t i = 0; i < n; i++) {
-        std::string name = st[i].pcTaskName;
-        if (cur.count(name)) name += "#" + std::to_string(i);
-        cur[name] = st[i].ulRunTimeCounter;
-        if (elapsed <= 0 || !prev.count(name)) continue;
-        const double pct = (uint32_t)(st[i].ulRunTimeCounter - prev[name]) * 100.0 / elapsed;
+        const UBaseType_t id = st[i].xTaskNumber;
+        const uint32_t cnt = st[i].ulRunTimeCounter;
+        cur[id] = cnt;
+        auto it = prev.find(id);
+        if (elapsed <= 0 || it == prev.end() || cnt < it->second) continue;
+        const double pct = std::min((cnt - it->second) * 100.0 / elapsed, 100.0);
         const BaseType_t core = xTaskGetCoreID(st[i].xHandle);
+        std::string name = st[i].pcTaskName;
         if (name.rfind("IDLE", 0) == 0 && core >= 0 && core < 2) {
             idle[core] += pct;
             continue;
