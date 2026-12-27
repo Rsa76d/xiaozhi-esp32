@@ -47,6 +47,12 @@ progress{width:100%}
 <div class="row" id="herow" style="display:none"><label>Героїня</label><select id="hero" onchange="setv('heroine',this.value);busy.hero=Date.now()"></select></div>
 </section>
 
+<section><h2>Процесор</h2>
+<div class="row"><label>Ядро 0</label><div class="meter"><div id="c0b" style="background:var(--acc)"></div></div><output id="c0"></output></div>
+<div class="row"><label>Ядро 1</label><div class="meter"><div id="c1b" style="background:var(--acc)"></div></div><output id="c1"></output></div>
+<table id="cput" style="width:100%;font-size:13px"></table>
+<p class="hint">Відсотки за останні ~3 с. Ядро −1 = будь-яке. «Стек» — скільки слів стеку ще не використано (мало, &lt;200 — ризик).</p></section>
+
 <section><h2>Діагностика ключового слова</h2>
 <div class="g"><span>Слухає слово</span><span id="wk_on">—</span><span>Обробка звуку</span><span id="wk_fps">—</span>
 <span>Почуто мовлення</span><span id="wk_sp">—</span><span>Впізнано слово</span><span id="wk_det">—</span></div>
@@ -205,5 +211,8 @@ function remAdd(){const p=new URLSearchParams({text:$('r_text').value,minutes:$(
 function rssAdd(){const p=new URLSearchParams({name:$('f_name').value,url:$('f_url').value,category:$('f_cat').value});feat('rss_add',p.toString(),1)}
 function wolAdd(){const p=new URLSearchParams({name:$('w_name').value,mac:$('w_mac').value,bc:$('w_bc').value});feat('wol_add',p.toString(),1)}
 eqBuild();loadFeat();
-poll();pollLog();setInterval(poll,1500);setInterval(pollLog,2500);
+async function pollCpu(){if(uploading)return;try{const c=await (await fetch('/api/cpu')).json();if(c.core0===undefined)return;
+ for(const k of [0,1]){const v=Math.round(c['core'+k]);$('c'+k).textContent=v+'%';$('c'+k+'b').style.width=v+'%'}
+ $('cput').innerHTML='<tr><th align=left>Завдання</th><th>%</th><th>Ядро</th><th>Стек</th></tr>'+c.tasks.map(t=>'<tr><td>'+t.n+'</td><td align=center>'+t.p.toFixed(1)+'</td><td align=center>'+t.c+'</td><td align=center>'+t.s+'</td></tr>').join('')}catch(e){}}
+poll();pollLog();pollCpu();setInterval(poll,1500);setInterval(pollLog,2500);setInterval(pollCpu,3000);
 </script></body></html>)HTML";

@@ -1,5 +1,7 @@
 // rsa: local web interface for the XiaoZhi speaker (status, controls, settings, OTA, log)
 #include "rsa_web.h"
+#include <vector>
+#include <map>
 
 #include "application.h"
 #include "board.h"
@@ -285,6 +287,58 @@ esp_err_t NetPost(httpd_req_t* req) {
     return ESP_OK;
 }
 
+// v50: GET /api/cpu - per-core load and the busiest tasks since the previous request
+esp_err_t CpuGet(httpd_req_t* req) {
+    static std::map<std::string, uint32_t> prev;
+    static int64_t prev_us = 0;
+    UBaseType_t n = uxTaskGetNumberOfTasks() + 4;
+    std::vector<TaskStatus_t> st(n);
+    uint32_t total = 0;
+    n = uxTaskGetSystemState(st.data(), n, &total);
+    const int64_t now = esp_timer_get_time();
+    const double elapsed = prev_us ? (double)(now - prev_us) : 0;
+    struct Row { std::string name; double pct; int core; uint32_t stack; };
+    std::vector<Row> rows;
+    double idle[2] = {0, 0};
+    std::map<std::string, uint32_t> cur;
+    for (UBaseType_t i = 0; i < n; i++) {
+        std::string name = st[i].pcTaskName;
+        if (cur.count(name)) name += "#" + std::to_string(i);
+        cur[name] = st[i].ulRunTimeCounter;
+        if (elapsed <= 0 || !prev.count(name)) continue;
+        const double pct = (uint32_t)(st[i].ulRunTimeCounter - prev[name]) * 100.0 / elapsed;
+        const BaseType_t core = xTaskGetCoreID(st[i].xHandle);
+        if (name.rfind("IDLE", 0) == 0 && core >= 0 && core < 2) {
+            idle[core] += pct;
+            continue;
+        }
+        rows.push_back({name, pct, core == tskNO_AFFINITY ? -1 : (int)core, st[i].usStackHighWaterMark});
+    }
+    prev.swap(cur);
+    prev_us = now;
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.pct > b.pct; });
+    cJSON* j = cJSON_CreateObject();
+    if (elapsed > 0) {
+        cJSON_AddNumberToObject(j, "core0", std::clamp(100.0 - idle[0], 0.0, 100.0));
+        cJSON_AddNumberToObject(j, "core1", std::clamp(100.0 - idle[1], 0.0, 100.0));
+    }
+    cJSON* arr = cJSON_AddArrayToObject(j, "tasks");
+    for (size_t i = 0; i < rows.size() && i < 14; i++) {
+        cJSON* t = cJSON_CreateObject();
+        cJSON_AddStringToObject(t, "n", rows[i].name.c_str());
+        cJSON_AddNumberToObject(t, "p", (int)(rows[i].pct * 10) / 10.0);
+        cJSON_AddNumberToObject(t, "c", rows[i].core);
+        cJSON_AddNumberToObject(t, "s", rows[i].stack);
+        cJSON_AddItemToArray(arr, t);
+    }
+    char* out = cJSON_PrintUnformatted(j);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, out);
+    cJSON_free(out);
+    cJSON_Delete(j);
+    return ESP_OK;
+}
+
 // POST /api/set?k=volume&v=50
 esp_err_t SetPost(httpd_req_t* req) {
     char k[16] = {};
@@ -531,7 +585,7 @@ void RsaWeb::Start() {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = 80;
     config.ctrl_port = 32780;
-    config.max_uri_handlers = 18;
+    config.max_uri_handlers = 20;
     config.stack_size = 6144;
     config.max_open_sockets = 4;  // lwIP sockets are shared with xiaozhi + MQTT
     config.lru_purge_enable = true;
@@ -554,6 +608,7 @@ void RsaWeb::Start() {
         {"/api/portal", HTTP_POST, PortalPost},
         {"/api/log", HTTP_GET, LogGet},
         {"/api/ota", HTTP_POST, OtaPost},
+        {"/api/cpu", HTTP_GET, CpuGet},
     };
     for (auto& r : routes) {
         httpd_uri_t u = {};
