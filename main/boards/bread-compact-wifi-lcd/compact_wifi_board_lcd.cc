@@ -519,6 +519,7 @@ private:
         // patch positions inside the 150x150 picture: mouth, eyes
         LoadHeroine("rsa_", 62, 100, 38, 60);     // 1: navy twin tails
         LoadHeroine("rsa_h2_", 62, 96, 28, 64);   // 2: cat ears + glasses
+        LoadHeroine("rsa_h3_", 62, 94, 26, 53);   // 3: (c) ZerGint, CC BY-NC 4.0
         g_rsa_heroine_count = heroines_.size();
         Settings settings("rsa", false);
         ApplyHeroine(settings.GetInt("heroine", 1));
@@ -617,7 +618,16 @@ private:
         io_config.cs_gpio_num = DISPLAY_CS_PIN;
         io_config.dc_gpio_num = DISPLAY_DC_PIN;
         io_config.spi_mode = DISPLAY_SPI_MODE;
+#ifdef CONFIG_LCD_ILI9341_320X240_RSA
+        {   // v48: 40 or 80 MHz (the S3 divides 80 MHz by a whole number), chosen in the web UI
+            Settings settings("rsa", false);
+            const int mhz = settings.GetInt("lcd_mhz", 40) >= 80 ? 80 : 40;
+            io_config.pclk_hz = mhz * 1000 * 1000;
+            ESP_LOGI(TAG, "LCD SPI %d MHz", mhz);
+        }
+#else
         io_config.pclk_hz = 40 * 1000 * 1000;
+#endif
         io_config.trans_queue_depth = 10;
         io_config.lcd_cmd_bits = 8;
         io_config.lcd_param_bits = 8;

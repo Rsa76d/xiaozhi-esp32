@@ -6,4 +6,4 @@
 inline void (*g_rsa_set_heroine)(int index) = nullptr;
 inline int g_rsa_heroine = 0;        // current, 1-based; 0 = feature not present
 inline int g_rsa_heroine_count = 0;  // how many sets were found in assets
-inline const char* const kRsaHeroineNames[] = {"Сині хвостики", "Котячі вушка"};
+inline const char* const kRsaHeroineNames[] = {"Сині хвостики", "Котячі вушка", "Аніме (ZerGint)"};

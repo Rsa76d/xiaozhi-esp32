@@ -43,6 +43,7 @@ progress{width:100%}
 <div class="row"><label>Контраст</label><input type="range" min="0" max="100" step="5" data-k="contrast"><output></output></div>
 <div class="row"><label>VCOM</label><input type="range" min="0" max="63" data-k="vcom"><output></output></div>
 <div class="row"><label>Гама-крива</label><input type="range" min="1" max="4" data-k="gamma"><output></output></div>
+<div class="row" id="mhzw" style="display:none"><label>Частота екрана</label><select id="mhz" onchange="setMhz(this.value)"><option value="40">40 МГц</option><option value="80">80 МГц</option></select></div>
 <div class="row" id="herow" style="display:none"><label>Героїня</label><select id="hero" onchange="setv('heroine',this.value);busy.hero=Date.now()"></select></div>
 </section>
 
@@ -140,6 +141,10 @@ progress{width:100%}
 
 <section><h2>Журнал</h2><pre id="log"></pre>
 <div class="btns"><button class="sec" onclick="logEl.textContent=''">Очистити</button><label><input type="checkbox" id="lp" checked> оновлювати</label></div></section>
+<section><h2>Про прошивку</h2><p class="hint">Робік — модифікація <a href="https://github.com/78/xiaozhi-esp32">xiaozhi-esp32</a> (MIT), гілка rsa-robik.<br>
+Героїня «Аніме» — © <a href="https://github.com/ZerGint/aiXiaozhiFNK0104">ZerGint</a>, ліцензія <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> (некомерційне використання, з підписом автора).<br>
+Героїні «Сині хвостики» і «Котячі вушка», японський фон — намальовані для Робіка.<br>
+Очі Otto — <a href="https://github.com/txp666/otto-emoji-gif-component">txp666/otto-emoji-gif-component</a> (MIT).</p></section>
 </main><div id="msg"></div>
 <script>
 const $=id=>document.getElementById(id),logEl=$('log');let busy={},first=true,logFrom=0,uploading=false;
@@ -148,6 +153,7 @@ function pw(){return $('pw').value||'robik'}
 async function post(u,body,pass){const h={};if(pass)h['X-Pass']=pw();if(body)h['Content-Type']='application/x-www-form-urlencoded';
  const r=await fetch(u,{method:'POST',headers:h,body});return r.text()}
 function setv(k,v){return post('/api/set?k='+k+'&v='+v)}
+async function setMhz(v){busy.mhz=Date.now();await setv('lcd_mhz',v);msg('Частота '+v+' МГц — перезавантажую');setTimeout(()=>post('/api/reboot'),500)}
 function fmtUp(s){const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return (d?d+' д ':'')+h+' год '+m+' хв'}
 document.querySelectorAll('input[data-k]').forEach(el=>{const o=el.nextElementSibling;
  el.oninput=()=>{o.textContent=el.value;busy[el.dataset.k]=Date.now()};
@@ -159,6 +165,7 @@ async function poll(){if(uploading)return;try{const s=await (await fetch('/api/s
  $('ml').style.width=(s.mic_level||0)+'%';if(!busy.ns)$('ns').checked=!!s.mic_ns;$('gnet').textContent=s.gap_net;$('wk_on').textContent=s.wk_on?'так':'ні';$('wk_sp').textContent=s.wk_speech;$('wk_det').textContent=s.wk_det;if(window.lastF!==undefined){$('wk_fps').textContent=Math.round((s.wk_frames-window.lastF)/((Date.now()-window.lastT)/1000))+' кадр/с'}window.lastF=s.wk_frames;window.lastT=Date.now();$('gcpu').textContent=s.gap_cpu;$('barge').checked=!!s.barge;if(!busy.agc)$('agc').checked=!!s.mic_agc;$('sl').style.width=(s.spk_level||0)+'%';
  document.querySelectorAll('input[data-k]').forEach(el=>{const k=el.dataset.k;if(s[k]===undefined){el.parentElement.style.display='none';return}
   if(s[k+'_max']!==undefined)el.max=s[k+'_max'];if(!busy[k]||Date.now()-busy[k]>3000){el.value=s[k];el.nextElementSibling.textContent=s[k]}});
+ if(s.lcd_mhz){$('mhzw').style.display='';if(!busy.mhz)$('mhz').value=s.lcd_mhz}
  if(s.heroine_names){$('herow').style.display='';const h=$('hero');if(h.options.length!=s.heroine_names.length){h.innerHTML=s.heroine_names.map((n,i)=>'<option value="'+(i+1)+'">'+n+'</option>').join('')}
   if(!busy.hero||Date.now()-busy.hero>3000)h.value=s.heroine}
  if(first){first=false;$('day_from').value=s.day_from;$('day_to').value=s.day_to;$('dim').value=s.dim_s;$('off').value=s.off_s;$('wake').value=s.wake_mode;

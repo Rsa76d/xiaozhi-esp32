@@ -182,6 +182,8 @@ esp_err_t PageGet(httpd_req_t* req) {
     return httpd_resp_sendstr(req, kRsaWebPage);
 }
 
+static int g_rsa_lcd_mhz_set = 0;
+
 esp_err_t StatusGet(httpd_req_t* req) {
     auto& app = Application::GetInstance();
     auto& board = Board::GetInstance();
@@ -206,6 +208,13 @@ esp_err_t StatusGet(httpd_req_t* req) {
         cJSON_AddNumberToObject(j, "mic_level", RsaSimplexCodec::in_level.load());
         cJSON_AddNumberToObject(j, "spk_level", RsaSimplexCodec::out_level.load());
     }
+#ifdef CONFIG_LCD_ILI9341_320X240_RSA
+    {   // read NVS once (flash reads pause both cores, see v24)
+        static int mhz = 0;
+        if (!mhz) { Settings s("rsa", false); mhz = s.GetInt("lcd_mhz", 40) >= 80 ? 80 : 40; }
+        cJSON_AddNumberToObject(j, "lcd_mhz", g_rsa_lcd_mhz_set ? g_rsa_lcd_mhz_set : mhz);
+    }
+#endif
     if (g_rsa_heroine_count > 0) {
         cJSON_AddNumberToObject(j, "heroine", g_rsa_heroine);
         cJSON* names = cJSON_AddArrayToObject(j, "heroine_names");
@@ -318,6 +327,10 @@ esp_err_t SetPost(httpd_req_t* req) {
             lv_obj_invalidate(lv_screen_active());
             lv_obj_invalidate(lv_layer_top());
         });
+    } else if (key == "lcd_mhz") {
+        Settings s("rsa", true);
+        s.SetInt("lcd_mhz", v >= 80 ? 80 : 40);  // applied at the next boot
+        g_rsa_lcd_mhz_set = v >= 80 ? 80 : 40;
     } else if (key == "heroine") {
         if (g_rsa_set_heroine) g_rsa_set_heroine(v);
     } else if (key == "buf") {

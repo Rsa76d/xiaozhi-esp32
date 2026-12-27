@@ -1,0 +1,9 @@
+Copyright (c) 2026 ZerGint
+
+The pictures in this folder were drawn with the help of an AI tool and edited by hand, layer by layer, by ZerGint.
+
+Licensed under the Creative Commons Attribution-NonCommercial 4.0 International licence (CC BY-NC 4.0):
+https://creativecommons.org/licenses/by-nc/4.0/ (legal code: https://creativecommons.org/licenses/by-nc/4.0/legalcode).
+You may share and adapt them with credit for noncommercial purposes. Commercial use needs the author's written permission.
+
+Files rsa_h3_*.cbin in this folder are adapted from https://github.com/ZerGint/aiXiaozhiFNK0104 (anime_face_assets): layers composited into 21 emotions, rounded mask, scaled to 150x150, saturation raised. Same licence: CC BY-NC 4.0.
