@@ -519,7 +519,8 @@ private:
         // patch positions inside the 150x150 picture: mouth, eyes
         LoadHeroine("rsa_", 62, 100, 38, 60);     // 1: navy twin tails
         LoadHeroine("rsa_h2_", 62, 96, 28, 64);   // 2: cat ears + glasses
-        LoadHeroine("rsa_h3_", 62, 94, 26, 53);   // 3: (c) ZerGint, CC BY-NC 4.0
+        LoadHeroine("rsa_h3_", 62, 92, 29, 54);   // 3: (c) ZerGint, CC BY-NC 4.0 (v49: smaller)
+        LoadHeroine("rsa_h4_", 0, 0, 0, 0);       // 4: Otto neon eyes (txp666, MIT), no patches
         g_rsa_heroine_count = heroines_.size();
         Settings settings("rsa", false);
         ApplyHeroine(settings.GetInt("heroine", 1));

@@ -9,7 +9,8 @@
                 "CONFIG_SR_WN_WN9_ALEXA=y",
                 "CONFIG_SPIRAM_XIP_FROM_PSRAM=y",
                 "CONFIG_COMPILER_OPTIMIZATION_PERF=y",
-                "CONFIG_LCD_ILI9341_320X240_RSA=y"
+                "CONFIG_LCD_ILI9341_320X240_RSA=y",
+                "CONFIG_ESP32S3_DATA_CACHE_64KB=y"
             ]
         }
     ]

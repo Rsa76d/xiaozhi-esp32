@@ -106,7 +106,12 @@ def finish(im):
     a = Image.composite(im.getchannel("A"), Image.new("L", im.size, 0), mask)
     rgb = ImageEnhance.Color(im.convert("RGB")).enhance(SAT)
     out = rgb.convert("RGBA"); out.putalpha(a)
-    return out.resize((SIZE, SIZE), Image.LANCZOS)
+    # v49: a bit smaller inside the box, so the close-cropped art does not look cut off
+    inner = round(SIZE * 136 / 150)
+    off = (SIZE - inner) // 2
+    canvas = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+    canvas.alpha_composite(out.resize((inner, inner), Image.LANCZOS), (off, off))
+    return canvas
 
 for name, spec in (ANIM if os.environ.get("ANIM") else EMO).items():
     finish(face(**spec)).save(os.path.join(OUT, name + ".png"))
