@@ -144,10 +144,11 @@ public:
         if (emoji_box_) lv_obj_align(emoji_box_, LV_ALIGN_CENTER, 0, -6);
         // v46 top bar: Wi-Fi left | state / clock centred in 140 px (90..230) | date right.
         // Measured in noto_sans_basic_14: "Прослуховування..." 124 px, date 71 px.
+        // v54: moved left next to the Wi-Fi icon (x 48..188) so it never reaches the date.
         if (status_label_) {
             lv_obj_set_width(status_label_, 140);
-            lv_obj_align(status_label_, LV_ALIGN_CENTER, 0, 0);
-            lv_obj_set_style_text_align(status_label_, LV_TEXT_ALIGN_CENTER, 0);
+            lv_obj_align(status_label_, LV_ALIGN_LEFT_MID, 48, 0);
+            lv_obj_set_style_text_align(status_label_, LV_TEXT_ALIGN_LEFT, 0);
             lv_label_set_long_mode(status_label_, LV_LABEL_LONG_SCROLL_CIRCULAR);
         }
         if (notification_label_) {
@@ -172,17 +173,27 @@ public:
 
     // v46: centre shows HH:MM:SS when idle (state text otherwise), right shows the date;
     // while a countdown runs it alternates 2 s timer / 2 s date instead of a blinking popup.
+    // v54: the common code writes "HH:MM:SS DD/MM/YYYY" every second. It is wider than
+    // the label, so it started a scroll for one frame before we replaced it (the smear).
+    // Cut it to HH:MM:SS before it reaches the label; the date lives on the right.
+    void SetStatus(const char* status) override {
+        if (status && strlen(status) == 19 && status[2] == ':' && status[5] == ':' &&
+            status[8] == ' ' && status[11] == '/') {
+            char clock[9];
+            memcpy(clock, status, 8);
+            clock[8] = 0;
+            SpiLcdDisplay::SetStatus(clock);
+            return;
+        }
+        SpiLcdDisplay::SetStatus(status);
+    }
+
     void UpdateStatusBar(bool update_all = false) override {
         SpiLcdDisplay::UpdateStatusBar(update_all);
         time_t now = time(nullptr);
         struct tm tm_now;
         localtime_r(&now, &tm_now);
         if (tm_now.tm_year < 2025 - 1900) return;
-        if (Application::GetInstance().GetDeviceState() == kDeviceStateIdle) {
-            char clock[12];
-            strftime(clock, sizeof(clock), "%H:%M:%S", &tm_now);
-            SetStatus(clock);
-        }
         char right[24];
         bool timer = false;
         auto& cd = CountdownTimer::GetInstance();
