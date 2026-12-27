@@ -26,6 +26,8 @@
 // big 15-block meters, 2-line subtitles on a dark bar
 #define RSA_BIG_UI 1
 #include "assets.h"
+#include "rsa_heroine.h"
+#include "settings.h"
 #include <vector>
 #include <memory>
 #include <esp_random.h>
@@ -337,26 +339,41 @@ public:
     int eye_hold_ = 0;
     int eye_next_ = 30;
     std::atomic<bool> eyes_ok_{false};  // current emotion has the default open eyes
+    std::string cur_emotion_;
 
 public:
-    void SetAnimFrames(const lv_img_dsc_t* const* frames) {
+    void SetAnimFrames(const lv_img_dsc_t* const* frames, int mx, int my, int ex, int ey) {
         DisplayLockGuard lock(this);
-        for (int i = 0; i < kAnimCount; i++) anim_[i] = frames[i];
-        if (!emoji_image_ || mouth_) return;
-        auto patch = [this](int x, int y) {
+        for (int i = 0; i < kAnimCount; i++) anim_[i] = frames ? frames[i] : nullptr;
+        if (!emoji_image_) return;
+        auto patch = [this]() {
             lv_obj_t* o = lv_image_create(emoji_image_);
-            lv_obj_set_pos(o, x, y);
             lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
             lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
             return o;
         };
-        mouth_ = patch(62, 100);
-        eyes_ = patch(38, 60);
+        if (!mouth_) { mouth_ = patch(); eyes_ = patch(); }
+        lv_obj_set_pos(mouth_, mx, my);
+        lv_obj_set_pos(eyes_, ex, ey);
+        lv_obj_add_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(eyes_, LV_OBJ_FLAG_HIDDEN);
+        mouth_frame_ = 0;
+        eye_frame_ = -1;
+        eye_hold_ = 0;
+    }
+
+    std::string current_emotion() {
+        DisplayLockGuard lock(this);
+        return cur_emotion_.empty() ? std::string("neutral") : cur_emotion_;
     }
 
     bool SetEmotion(const char* emotion) override {
         const bool ok = SpiLcdDisplay::SetEmotion(emotion);
         eyes_ok_ = emotion && strcmp(emotion, "neutral") == 0;
+        if (emotion) {
+            DisplayLockGuard lock(this);
+            cur_emotion_ = emotion;
+        }
         return ok;
     }
 
@@ -427,6 +444,64 @@ private:
 
     // rsa v35: heroine emoji + backgrounds live in the assets partition (cbin, mmapped flash,
     // no PSRAM copy). Runs in the main task once the assets partition is mounted.
+    // v47: several heroines. Each set is loaded once (dsc structs only, pixels stay in flash)
+    // and kept for the whole run, so switching never frees an image LVGL may still draw.
+    struct Heroine {
+        std::shared_ptr<EmojiCollection> emoji;
+        const lv_img_dsc_t* frames[5] = {};
+        bool anim = false;
+        int mouth_x, mouth_y, eyes_x, eyes_y;
+    };
+    std::vector<Heroine> heroines_;
+
+    bool LoadHeroine(const char* prefix, int mx, int my, int ex, int ey) {
+        auto& assets = Assets::GetInstance();
+        void* p = nullptr;
+        size_t sz = 0;
+        static const char* kNames[] = {
+            "neutral", "happy", "laughing", "funny", "sad", "angry", "crying", "loving",
+            "embarrassed", "surprised", "shocked", "thinking", "winking", "cool", "relaxed",
+            "delicious", "kissy", "confident", "sleepy", "silly", "confused"};
+        Heroine h{std::make_shared<EmojiCollection>(), {}, false, mx, my, ex, ey};
+        int n = 0;
+        for (const char* name : kNames) {
+            std::string file = std::string(prefix) + "emo_" + name + ".cbin";
+            if (assets.GetAssetData(file, p, sz)) {
+                h.emoji->AddEmoji(name, new LvglCBinImage(p));
+                n++;
+            }
+        }
+        if (n == 0) return false;
+        static const char* kAnim[] = {"mouth_1", "mouth_2", "blink", "look_l", "look_r"};
+        static std::vector<std::unique_ptr<LvglCBinImage>> anim_imgs;
+        h.anim = true;
+        for (int i = 0; i < 5; i++) {
+            std::string file = std::string(prefix) + kAnim[i] + ".cbin";
+            if (assets.GetAssetData(file, p, sz)) {
+                anim_imgs.emplace_back(new LvglCBinImage(p));
+                h.frames[i] = anim_imgs.back()->image_dsc();
+            } else {
+                h.anim = false;
+            }
+        }
+        heroines_.push_back(h);
+        ESP_LOGI(TAG, "rsa heroine %d (%s): %d emoji%s", (int)heroines_.size(), prefix, n, h.anim ? ", animated" : "");
+        return true;
+    }
+
+    void ApplyHeroine(int idx) {  // main task
+        if (heroines_.empty()) return;
+        idx = std::clamp(idx, 1, (int)heroines_.size());
+        auto& h = heroines_[idx - 1];
+        auto& tm = LvglThemeManager::GetInstance();
+        if (auto t = tm.GetTheme("light")) t->set_emoji_collection(h.emoji);
+        if (auto t = tm.GetTheme("dark")) t->set_emoji_collection(h.emoji);
+        auto disp = static_cast<HaSpiLcdDisplay*>(display_);
+        disp->SetAnimFrames(h.anim ? h.frames : nullptr, h.mouth_x, h.mouth_y, h.eyes_x, h.eyes_y);
+        g_rsa_heroine = idx;
+        disp->SetEmotion(disp->current_emotion().c_str());
+    }
+
     void LoadRsaAssets() {
         if (rsa_assets_loaded_) return;
         auto& assets = Assets::GetInstance();
@@ -436,41 +511,27 @@ private:
         auto day = std::make_shared<LvglCBinImage>(p);
         if (!assets.GetAssetData("rsa_bg_night.cbin", p, sz)) return;
         auto night = std::make_shared<LvglCBinImage>(p);
-        static const char* kNames[] = {
-            "neutral", "happy", "laughing", "funny", "sad", "angry", "crying", "loving",
-            "embarrassed", "surprised", "shocked", "thinking", "winking", "cool", "relaxed",
-            "delicious", "kissy", "confident", "sleepy", "silly", "confused"};
-        auto emoji = std::make_shared<EmojiCollection>();
-        int n = 0;
-        for (const char* name : kNames) {
-            std::string file = std::string("rsa_emo_") + name + ".cbin";
-            if (assets.GetAssetData(file, p, sz)) {
-                emoji->AddEmoji(name, new LvglCBinImage(p));
-                n++;
-            }
-        }
         auto& tm = LvglThemeManager::GetInstance();
-        if (auto t = tm.GetTheme("light")) { t->set_background_image(day); t->set_emoji_collection(emoji); }
-        if (auto t = tm.GetTheme("dark")) { t->set_background_image(night); t->set_emoji_collection(emoji); }
+        if (auto t = tm.GetTheme("light")) t->set_background_image(day);
+        if (auto t = tm.GetTheme("dark")) t->set_background_image(night);
         rsa_assets_loaded_ = true;
         bg_applied_ = false;
-        ESP_LOGI(TAG, "rsa assets: %d emoji, day/night backgrounds", n);
-        static const char* kAnim[] = {"rsa_mouth_1.cbin", "rsa_mouth_2.cbin", "rsa_blink.cbin",
-                                      "rsa_look_l.cbin", "rsa_look_r.cbin"};
-        static std::vector<std::unique_ptr<LvglCBinImage>> anim_imgs;
-        const lv_img_dsc_t* frames[5] = {};
-        bool all = true;
-        for (int i = 0; i < 5; i++) {
-            if (assets.GetAssetData(kAnim[i], p, sz)) {
-                anim_imgs.emplace_back(new LvglCBinImage(p));
-                frames[i] = anim_imgs.back()->image_dsc();
-            } else {
-                all = false;
-            }
-        }
-        if (all) static_cast<HaSpiLcdDisplay*>(display_)->SetAnimFrames(frames);
+        // patch positions inside the 150x150 picture: mouth, eyes
+        LoadHeroine("rsa_", 62, 100, 38, 60);     // 1: navy twin tails
+        LoadHeroine("rsa_h2_", 62, 96, 28, 64);   // 2: cat ears + glasses
+        g_rsa_heroine_count = heroines_.size();
+        Settings settings("rsa", false);
+        ApplyHeroine(settings.GetInt("heroine", 1));
+        g_rsa_set_heroine = [](int idx) {
+            Application::GetInstance().Schedule([idx]() {
+                auto board = static_cast<CompactWifiBoardLCD*>(&Board::GetInstance());
+                board->ApplyHeroine(idx);
+                Settings settings("rsa", true);
+                settings.SetInt("heroine", g_rsa_heroine);
+            });
+        };
+        HaMqtt::GetInstance().RequestRediscover();
         if (auto cur = display_->GetTheme()) display_->SetTheme(cur);
-        display_->SetEmotion("neutral");
     }
 #endif
 

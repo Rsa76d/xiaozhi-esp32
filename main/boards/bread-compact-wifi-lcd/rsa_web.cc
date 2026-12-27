@@ -7,6 +7,7 @@
 #include "display.h"
 #include "rsa_codec.h"
 #include "rsa_lcd.h"
+#include "rsa_heroine.h"
 #include "rsa_prefs.h"
 #include "rsa_static_ip.h"
 #include "feat_web.h"
@@ -205,6 +206,11 @@ esp_err_t StatusGet(httpd_req_t* req) {
         cJSON_AddNumberToObject(j, "mic_level", RsaSimplexCodec::in_level.load());
         cJSON_AddNumberToObject(j, "spk_level", RsaSimplexCodec::out_level.load());
     }
+    if (g_rsa_heroine_count > 0) {
+        cJSON_AddNumberToObject(j, "heroine", g_rsa_heroine);
+        cJSON* names = cJSON_AddArrayToObject(j, "heroine_names");
+        for (int i = 0; i < g_rsa_heroine_count; i++) cJSON_AddItemToArray(names, cJSON_CreateString(kRsaHeroineNames[i]));
+    }
     if (RsaLcd::available()) {
         cJSON_AddNumberToObject(j, "vcom", RsaLcd::vcom());
         cJSON_AddNumberToObject(j, "gamma", RsaLcd::gamma());
@@ -312,6 +318,8 @@ esp_err_t SetPost(httpd_req_t* req) {
             lv_obj_invalidate(lv_screen_active());
             lv_obj_invalidate(lv_layer_top());
         });
+    } else if (key == "heroine") {
+        if (g_rsa_set_heroine) g_rsa_set_heroine(v);
     } else if (key == "buf") {
         RsaPrefs::SetBufferMs(v);
     } else if (key == "barge") {

@@ -11,6 +11,7 @@
 
 class HaMqtt {
 public:
+    void RequestRediscover() { rediscover_ = true; }  // v47
     static HaMqtt& GetInstance() {
         static HaMqtt instance;
         return instance;
@@ -42,4 +43,5 @@ private:
     bool rediscover_ = false;
     bool started_ = false;
     std::string last_ip_;
+    int last_heroine_ = 0;  // v47
 };

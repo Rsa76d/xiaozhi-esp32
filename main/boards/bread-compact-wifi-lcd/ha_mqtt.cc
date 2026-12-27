@@ -8,6 +8,7 @@
 #include "config.h"
 #include "rsa_codec.h"
 #include "rsa_lcd.h"
+#include "rsa_heroine.h"
 #include "rsa_web.h"
 #include "rsa_prefs.h"
 #include "engines/rsa_afe_hooks.h"
@@ -160,6 +161,7 @@ bool HaMqtt::Connect() {
     mqtt_->Subscribe(base_ + "/wake_thr/set");
     mqtt_->Subscribe(base_ + "/mic_ns/set");
     mqtt_->Subscribe(base_ + "/mic_agc/set");
+    mqtt_->Subscribe(base_ + "/heroine/set");
     mqtt_->Subscribe("homeassistant/status");
     rediscover_ = true;
     return true;
@@ -203,6 +205,10 @@ void HaMqtt::HandleMessage(const std::string& topic, const std::string& payload)
         const bool on = payload == "ON";
         const bool ns = topic == base_ + "/mic_ns/set";
         app.Schedule([on, ns]() { ns ? RsaPrefs::SetNs(on) : RsaPrefs::SetAgc(on); });
+    } else if (topic == base_ + "/heroine/set") {
+        for (int i = 0; i < g_rsa_heroine_count; i++) {
+            if (payload == kRsaHeroineNames[i] && g_rsa_set_heroine) g_rsa_set_heroine(i + 1);
+        }
     } else if (topic == base_ + "/lcd_contrast/set") {
         int v = std::clamp(atoi(payload.c_str()), 0, 100);
         app.Schedule([v]() {
@@ -324,6 +330,15 @@ void HaMqtt::PublishDiscovery() {
     cJSON_AddStringToObject(c, "mode", "slider");
     send("number", "wake_thr", c);
 
+    if (g_rsa_heroine_count > 0) {
+        c = entity("select", "heroine", "Heroine", "mdi:face-woman-shimmer");
+        cJSON_AddStringToObject(c, "state_topic", (base_ + "/heroine").c_str());
+        cJSON_AddStringToObject(c, "command_topic", (base_ + "/heroine/set").c_str());
+        cJSON* opts = cJSON_AddArrayToObject(c, "options");
+        for (int i = 0; i < g_rsa_heroine_count; i++) cJSON_AddItemToArray(opts, cJSON_CreateString(kRsaHeroineNames[i]));
+        send("select", "heroine", c);
+    }
+
     c = entity("switch", "mic_ns", "Noise suppression", "mdi:microphone-settings");
     cJSON_AddStringToObject(c, "state_topic", (base_ + "/mic_ns").c_str());
     cJSON_AddStringToObject(c, "command_topic", (base_ + "/mic_ns/set").c_str());
@@ -397,6 +412,7 @@ void HaMqtt::PublishAll() {
     Pub("wake_thr", std::to_string(RsaPrefs::wake_thr.load()));
     Pub("mic_ns", RsaPrefs::mic_ns.load() ? "ON" : "OFF");
     Pub("mic_agc", RsaPrefs::mic_agc.load() ? "ON" : "OFF");
+    if (g_rsa_heroine > 0) Pub("heroine", kRsaHeroineNames[g_rsa_heroine - 1]);
     if (RsaLcd::available()) {
         Pub("lcd_vcom", std::to_string(RsaLcd::vcom()));
         Pub("lcd_gamma", std::to_string(RsaLcd::gamma()));
@@ -523,6 +539,10 @@ void HaMqtt::Run() {
             if (RsaLcd::contrast() != last_contrast) {
                 last_contrast = RsaLcd::contrast();
                 Pub("lcd_contrast", std::to_string(last_contrast));
+            }
+            if (g_rsa_heroine != last_heroine_ && g_rsa_heroine > 0) {
+                last_heroine_ = g_rsa_heroine;
+                Pub("heroine", kRsaHeroineNames[g_rsa_heroine - 1]);
             }
             if (RsaLcd::gamma() != last_gamma) {
                 last_gamma = RsaLcd::gamma();
