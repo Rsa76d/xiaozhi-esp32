@@ -124,7 +124,12 @@ protected:
                 if (static_cast<int>(eq_buf_.size()) < samples) {
                     eq_buf_.resize(samples);  // grows once to the frame size, then reused
                 }
-                std::copy(data, data + samples, eq_buf_.begin());
+                // v63: headroom - scale down by the largest band boost first, so boosted
+                // bands cannot clip (distortion with bands at +12 dB).
+                const int pre = eq_pregain_q15_;
+                for (int i = 0; i < samples; i++) {
+                    eq_buf_[i] = static_cast<int16_t>((static_cast<int32_t>(data[i]) * pre) >> 15);
+                }
                 esp_ae_eq_process(eq_handle_, samples, reinterpret_cast<esp_ae_sample_t>(eq_buf_.data()),
                                   reinterpret_cast<esp_ae_sample_t>(eq_buf_.data()));
                 data = eq_buf_.data();
@@ -139,14 +144,20 @@ private:
     bool eq_dirty_ = true;
     esp_ae_eq_handle_t eq_handle_ = nullptr;
     std::vector<int16_t> eq_buf_;
+    int eq_pregain_q15_ = 32767;  // v63: 1.0 when no band is boosted
 
     static std::string EqKey(int i) { return "eq" + std::to_string(i); }
 
     // Opens or updates the filters; false (bypass) when every band is flat.
     bool EqActiveLocked() {
         bool any = false;
-        for (int g : eq_db_) any |= g != 0;
+        int boost = 0;
+        for (int g : eq_db_) {
+            any |= g != 0;
+            boost = std::max(boost, g);
+        }
         if (!any) return false;
+        eq_pregain_q15_ = static_cast<int>(std::pow(10.0f, -boost / 20.0f) * 32767.0f);
         const int sr = this->output_sample_rate();
         if (!eq_handle_) {
             esp_ae_eq_filter_para_t para[kEqBands] = {};
