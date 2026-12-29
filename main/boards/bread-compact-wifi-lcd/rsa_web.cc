@@ -215,6 +215,12 @@ esp_err_t StatusGet(httpd_req_t* req) {
         static int mhz = 0;
         if (!mhz) { Settings s("rsa", false); mhz = s.GetInt("lcd_mhz", 40) >= 80 ? 80 : 40; }
         cJSON_AddNumberToObject(j, "lcd_mhz", g_rsa_lcd_mhz_set ? g_rsa_lcd_mhz_set : mhz);
+#ifdef CONFIG_RSA_AUDIO_ES8311_ES7210
+        {
+            Settings s2("rsa", false);
+            cJSON_AddNumberToObject(j, "mic2", s2.GetInt("mic2", 1));
+        }
+#endif
     }
 #endif
     if (g_rsa_heroine_count > 0) {
@@ -389,6 +395,10 @@ esp_err_t SetPost(httpd_req_t* req) {
         Settings s("rsa", true);
         s.SetInt("lcd_mhz", v >= 80 ? 80 : 40);  // applied at the next boot
         g_rsa_lcd_mhz_set = v >= 80 ? 80 : 40;
+    } else if (key == "mic2") {
+        Settings s("rsa", true);
+        s.SetInt("mic2", v ? 1 : 0);  // applied at the next boot
+        s.SetInt("mic2_try", 0);
     } else if (key == "heroine") {
         if (g_rsa_set_heroine) g_rsa_set_heroine(v);
     } else if (key == "buf") {

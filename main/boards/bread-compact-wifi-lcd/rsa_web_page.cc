@@ -68,6 +68,7 @@ progress{width:100%}
 <section><h2>Мікрофон</h2>
 <div class="row"><label>Чутливість, дБ</label><input type="range" min="0" max="24" data-k="mic_gain"><output></output></div>
 <div class="row"><label>Поріг «Alexa», %</label><input type="range" min="0" max="95" step="5" data-k="wake_thr"><output></output></div>
+<div class="row" id="m2w" style="display:none"><label>Другий мікрофон</label><input type="checkbox" id="m2" onchange="setMic2(this.checked?1:0)"></div>
 <div class="row"><label>Шумодав</label><input type="checkbox" id="ns" onchange="setv('ns',this.checked?1:0)"></div>
 <div class="row"><label>АРП</label><input type="checkbox" id="agc" onchange="setv('agc',this.checked?1:0)"></div>
 <div class="note">Поріг: менше — чутливіше (але більше хибних спрацювань), 0 — стандарт моделі. Поріг і вимкнення діють одразу; увімкнення шумодава чи АРП перезавантажує колонку.</div></section>
@@ -159,6 +160,7 @@ function pw(){return $('pw').value||'robik'}
 async function post(u,body,pass){const h={};if(pass)h['X-Pass']=pw();if(body)h['Content-Type']='application/x-www-form-urlencoded';
  const r=await fetch(u,{method:'POST',headers:h,body});return r.text()}
 function setv(k,v){return post('/api/set?k='+k+'&v='+v)}
+async function setMic2(v){busy.m2=Date.now();await setv('mic2',v);msg((v?'Два мікрофони':'Один мікрофон')+' — перезавантажую');setTimeout(()=>post('/api/reboot'),500)}
 async function setMhz(v){busy.mhz=Date.now();await setv('lcd_mhz',v);msg('Частота '+v+' МГц — перезавантажую');setTimeout(()=>post('/api/reboot'),500)}
 function fmtUp(s){const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return (d?d+' д ':'')+h+' год '+m+' хв'}
 document.querySelectorAll('input[data-k]').forEach(el=>{const o=el.nextElementSibling;
@@ -172,6 +174,7 @@ async function poll(){if(uploading)return;try{const s=await (await fetch('/api/s
  document.querySelectorAll('input[data-k]').forEach(el=>{const k=el.dataset.k;if(s[k]===undefined){el.parentElement.style.display='none';return}
   if(s[k+'_max']!==undefined)el.max=s[k+'_max'];if(!busy[k]||Date.now()-busy[k]>3000){el.value=s[k];el.nextElementSibling.textContent=s[k]}});
  if(s.lcd_mhz){$('mhzw').style.display='';if(!busy.mhz)$('mhz').value=s.lcd_mhz}
+ if(s.mic2!==undefined){$('m2w').style.display='';if(!busy.m2)$('m2').checked=!!s.mic2}
  if(s.heroine_names){$('herow').style.display='';const h=$('hero');if(h.options.length!=s.heroine_names.length){h.innerHTML=s.heroine_names.map((n,i)=>'<option value="'+(i+1)+'">'+n+'</option>').join('')}
   if(!busy.hero||Date.now()-busy.hero>3000)h.value=s.heroine}
  if(first){first=false;$('day_from').value=s.day_from;$('day_to').value=s.day_to;$('dim').value=s.dim_s;$('off').value=s.off_s;$('wake').value=s.wake_mode;

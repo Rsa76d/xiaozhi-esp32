@@ -167,15 +167,19 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
 
     char* vad_model_name =
         models_ == nullptr ? nullptr : esp_srmodel_filter(models_, ESP_VADN_PREFIX, nullptr);
-    afe_config_t* afe_config =
-        afe_config_init(input_format.c_str(), models_, AFE_TYPE_FD, AFE_MODE_LOW_COST);
+    // rsa v59: the full-duplex AFE is single-mic; with two mics use the speech-recognition
+    // AFE, which has the 2-mic pipeline (beam / source separation + 2-channel WakeNet).
+    const int mic_num = codec_->input_channels() - ref_num;
+    afe_config_t* afe_config = afe_config_init(input_format.c_str(), models_,
+                                               mic_num >= 2 ? AFE_TYPE_SR : AFE_TYPE_FD,
+                                               AFE_MODE_LOW_COST);
     if (afe_config == nullptr) {
         ESP_LOGE(TAG, "Failed to create AFE configuration");
         return false;
     }
 
     afe_config->aec_init = codec_->input_reference();
-    afe_config->aec_mode = AEC_MODE_FD_LOW_COST;
+    afe_config->aec_mode = mic_num >= 2 ? AEC_MODE_SR_LOW_COST : AEC_MODE_FD_LOW_COST;
     afe_config->aec_nlp_level = AEC_NLP_LEVEL_VERYAGGR;
     // rsa: optional noise suppression / AGC / wake threshold from the web UI (NVS "rsa", applied at boot)
     Settings rsa_mic("rsa", false);
@@ -192,7 +196,12 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
     {
         // rsa: wake-word sensitivity from the web UI (NVS "rsa"/wake_mode: 90 normal, 95 high)
         Settings rsa("rsa", false);
-        afe_config->wakenet_mode = rsa.GetInt("wake_mode", 95) == 90 ? DET_MODE_90 : DET_MODE_95;
+        const bool normal = rsa.GetInt("wake_mode", 95) == 90;
+        if (mic_num >= 2) {
+            afe_config->wakenet_mode = normal ? DET_MODE_2CH_90 : DET_MODE_2CH_95;
+        } else {
+            afe_config->wakenet_mode = normal ? DET_MODE_90 : DET_MODE_95;
+        }
     }
     afe_config->wakenet_model_name = nullptr;
     afe_config->wakenet_model_name_2 = nullptr;

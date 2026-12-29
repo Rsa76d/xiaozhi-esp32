@@ -518,6 +518,12 @@ private:
 
     void LoadRsaAssets() {
         if (rsa_assets_loaded_) return;
+#ifdef CONFIG_RSA_AUDIO_ES8311_ES7210
+        {  // v59: startup with the current mic setup went fine
+            Settings st("rsa", true);
+            if (st.GetInt("mic2_try", 0)) st.SetInt("mic2_try", 0);
+        }
+#endif
         auto& assets = Assets::GetInstance();
         void* p = nullptr;
         size_t sz = 0;
@@ -833,9 +839,24 @@ public:
                 AUDIO_I2S_GPIO_MCLK, AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS, AUDIO_I2S_GPIO_DOUT,
                 AUDIO_I2S_GPIO_DIN, AUDIO_CODEC_PA_PIN, AUDIO_CODEC_ES8311_ADDR, es7210_addr,
                 AUDIO_INPUT_REFERENCE,
-                // v58: as on the Lichuang szpi board this module copies: MIC1 at 28 dB,
-                // physical MIC3 is the playback reference at 0 dB
-                28.0f, 2, 0.0f);
+                // v58: physical MIC3 is the playback reference at 0 dB (as on Lichuang szpi).
+                // v59: mic hardware gain raised 28 -> 34.5 dB (ES7210 max 37.5).
+                34.5f, 2, 0.0f);
+            {
+                // v59: second mic. Guard: if the last boot with it never got past startup
+                // (flag not cleared by LoadRsaAssets ~10 s in), fall back to one mic.
+                Settings st("rsa", true);
+                bool mic2 = st.GetInt("mic2", 1) != 0;
+                if (mic2 && st.GetInt("mic2_try", 0)) {
+                    ESP_LOGE(TAG, "rsa: last boot with 2 mics did not finish, using 1 mic");
+                    st.SetInt("mic2", 0);
+                    mic2 = false;
+                }
+                st.SetInt("mic2_try", mic2 ? 1 : 0);
+                if (mic2) audio_codec.EnableSecondMic();
+                ESP_LOGI(TAG, "rsa: mics: %d, input channels: %d", mic2 ? 2 : 1,
+                         audio_codec.input_channels());
+            }
             audio_codec.LoadMicGain();
             audio_codec.LoadEq();
             ESP_LOGI(TAG, "rsa: codec ready");

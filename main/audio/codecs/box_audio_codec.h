@@ -27,6 +27,10 @@ private:
                               gpio_num_t din);
 
 protected:
+    // Optional physical MIC2 (TDM slot 2). Channel order handed to the audio engine is
+    // mics first, then the reference: MIC1, MIC2, REF.
+    bool second_mic_ = false;
+
     virtual int Read(int16_t* dest, int samples) override;
     virtual int Write(const int16_t* data, int samples) override;
 
@@ -37,6 +41,12 @@ public:
                   float input_gain = 30.0f, int reference_gain_channel = -1,
                   float reference_gain = 0.0f, float pa_voltage = 5.0f);
     virtual ~BoxAudioCodec();
+
+    // Call before the audio engine starts (it reads input_channels() once).
+    void EnableSecondMic() {
+        second_mic_ = true;
+        input_channels_ = input_reference_ ? 3 : 2;
+    }
 
     virtual void SetOutputVolume(int volume) override;
     virtual void EnableInput(bool enable) override;

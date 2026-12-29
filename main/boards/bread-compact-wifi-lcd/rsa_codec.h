@@ -94,15 +94,17 @@ protected:
         // Interleaved input: with a playback reference the layout is mic, ref, mic, ref...
         // Gain and metering touch only the mic channel; the AEC reference stays untouched.
         const int ch = std::max(1, this->input_channels());
+        const int mics = std::max(1, ch - (this->input_reference() ? 1 : 0));
         int peak = 0;
-        for (int i = 0; i < n; i += ch) {
+        for (int i = 0; i < n; i++) {
+            if (i % ch >= mics) continue;  // leave the AEC reference untouched
             int32_t v = dest[i];
             if (gain != 256) {
                 v = (v * gain) >> 8;
                 v = std::clamp<int32_t>(v, -32767, 32767);
                 dest[i] = static_cast<int16_t>(v);
             }
-            peak = std::max(peak, static_cast<int>(std::abs(v)));
+            if (i % ch == 0) peak = std::max(peak, static_cast<int>(std::abs(v)));
         }
         in_level.store(PeakToPercent(peak), std::memory_order_relaxed);
         return n;
