@@ -5,6 +5,8 @@
 #include "rsa_afe_hooks.h"
 #include "afe_audio_engine.h"
 
+#include <atomic>
+
 #include <cassert>
 #include <cstring>
 #include <string_view>
@@ -33,11 +35,18 @@ static bool g_rsa_wakenet = false;
 static bool g_rsa_ns_built = false;   // NS / AGC exist only when enabled at boot
 static bool g_rsa_agc_built = false;
 
+// rsa v60: NS is wanted by the user, but it is applied only while WakeNet is off (during
+// the conversation). WakeNet sits behind NS in the AFE pipeline and is trained on
+// unprocessed audio: with NS on it stopped detecting "Alexa" at all. The switch is applied
+// by the AFE task (ApplyAfeControls), like the WakeNet / AEC toggles.
+static std::atomic<bool> g_rsa_ns_want{false};
+static std::atomic<bool>* g_rsa_ctrl_dirty = nullptr;
+
 bool RsaAfeSetNs(bool on) {
     if (!g_rsa_iface || !g_rsa_data || !g_rsa_ns_built) return false;
-    auto fn = on ? g_rsa_iface->enable_ns : g_rsa_iface->disable_ns;
-    if (!fn) return false;
-    fn(g_rsa_data);
+    if (!g_rsa_iface->enable_ns || !g_rsa_iface->disable_ns) return false;
+    g_rsa_ns_want = on;
+    if (g_rsa_ctrl_dirty) *g_rsa_ctrl_dirty = true;
     return true;
 }
 
@@ -69,6 +78,7 @@ AfeAudioEngine::~AfeAudioEngine() {
         if (g_rsa_data == afe_data_) {
             g_rsa_data = nullptr;
             g_rsa_iface = nullptr;
+            g_rsa_ctrl_dirty = nullptr;
         }
         afe_iface_->destroy(afe_data_);
     }
@@ -309,6 +319,9 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
     g_rsa_iface = afe_iface_;
     g_rsa_data = afe_data_;
     g_rsa_wakenet = wake_detector_ == WakeDetector::kWakeNet;
+    g_rsa_ns_want = g_rsa_ns_built;
+    g_rsa_ctrl_dirty = &afe_control_dirty_;
+    afe_control_dirty_ = true;
     {
         int thr = rsa_mic.GetInt("wake_thr_a", 0);  // 0 = model default
         if (thr >= 40 && thr <= 95) {
@@ -465,6 +478,13 @@ void AfeAudioEngine::ApplyAfeControls() {
             afe_iface_->disable_wakenet(afe_data_);
         }
         RsaWakeStats::wakenet_on = (bits & kWakeWordEnabled) != 0;
+    }
+    if (g_rsa_ns_built && afe_iface_->enable_ns && afe_iface_->disable_ns) {
+        if (g_rsa_ns_want.load() && !(bits & kWakeWordEnabled)) {
+            afe_iface_->enable_ns(afe_data_);
+        } else {
+            afe_iface_->disable_ns(afe_data_);
+        }
     }
     if (codec_->input_reference()) {
         const bool enable_aec = (bits & kWakeWordEnabled) ||
