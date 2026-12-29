@@ -23,7 +23,7 @@ RssReader& RsaRss() {
 }
 
 static RsaSimplexCodec* EqCodec() {
-#ifdef AUDIO_I2S_METHOD_SIMPLEX
+#if defined(AUDIO_I2S_METHOD_SIMPLEX) || defined(CONFIG_RSA_AUDIO_ES8311_ES7210)
     return static_cast<RsaSimplexCodec*>(Board::GetInstance().GetAudioCodec());
 #else
     return nullptr;
@@ -209,7 +209,7 @@ void RegisterFeatureTools() {
                 });
 
     // ---------------------------------------------------------------- equalizer
-#ifdef AUDIO_I2S_METHOD_SIMPLEX
+#if defined(AUDIO_I2S_METHOD_SIMPLEX) || defined(CONFIG_RSA_AUDIO_ES8311_ES7210)
     {  // registered from the board constructor: do not touch Board::GetInstance() here
         mcp.AddTool("self.audio_speaker.get_eq",
                     "Get the 8-band speaker equalizer. Bands: 60, 125, 250, 500, 1000, 2000, 4000, "

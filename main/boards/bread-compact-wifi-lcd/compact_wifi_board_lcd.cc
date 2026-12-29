@@ -778,7 +778,31 @@ public:
     }
 
     virtual AudioCodec* GetAudioCodec() override {
-#ifdef AUDIO_I2S_METHOD_SIMPLEX
+#if defined(CONFIG_RSA_AUDIO_ES8311_ES7210)
+        // rsa v55: ES8311 + ES7210 AEC board, same gain / meters / EQ wrapper
+        static i2c_master_bus_handle_t i2c_bus = [] {
+            i2c_master_bus_handle_t bus = nullptr;
+            i2c_master_bus_config_t cfg = {};
+            cfg.i2c_port = I2C_NUM_0;
+            cfg.sda_io_num = AUDIO_CODEC_I2C_SDA_PIN;
+            cfg.scl_io_num = AUDIO_CODEC_I2C_SCL_PIN;
+            cfg.clk_source = I2C_CLK_SRC_DEFAULT;
+            cfg.glitch_ignore_cnt = 7;
+            cfg.flags.enable_internal_pullup = 1;
+            ESP_ERROR_CHECK(i2c_new_master_bus(&cfg, &bus));
+            return bus;
+        }();
+        static RsaSimplexCodec audio_codec(i2c_bus, AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
+            AUDIO_I2S_GPIO_MCLK, AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS, AUDIO_I2S_GPIO_DOUT,
+            AUDIO_I2S_GPIO_DIN, AUDIO_CODEC_PA_PIN, AUDIO_CODEC_ES8311_ADDR, AUDIO_CODEC_ES7210_ADDR,
+            AUDIO_INPUT_REFERENCE);
+        static bool gain_loaded = false;
+        if (!gain_loaded) {
+            gain_loaded = true;
+            audio_codec.LoadMicGain();
+            audio_codec.LoadEq();
+        }
+#elif defined(AUDIO_I2S_METHOD_SIMPLEX)
         // rsa: codec with mic gain + level meters
         static RsaSimplexCodec audio_codec(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
             AUDIO_I2S_SPK_GPIO_BCLK, AUDIO_I2S_SPK_GPIO_LRCK, AUDIO_I2S_SPK_GPIO_DOUT, AUDIO_I2S_MIC_GPIO_SCK, AUDIO_I2S_MIC_GPIO_WS, AUDIO_I2S_MIC_GPIO_DIN);

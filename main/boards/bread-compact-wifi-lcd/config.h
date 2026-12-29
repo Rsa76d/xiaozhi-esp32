@@ -3,13 +3,34 @@
 
 #include <driver/gpio.h>
 
+#ifdef CONFIG_RSA_AUDIO_ES8311_ES7210
+// rsa v55: "AEC CODEC AUDIO V1.1.0" (ES8311 + NS4150B out, ES7210 2 mics + reference in)
+#define AUDIO_INPUT_SAMPLE_RATE  24000
+#define AUDIO_OUTPUT_SAMPLE_RATE 24000
+#define AUDIO_INPUT_REFERENCE    true
+
+#define AUDIO_CODEC_PA_PIN       GPIO_NUM_4   // EN (NS4150B)
+#define AUDIO_CODEC_I2C_SDA_PIN  GPIO_NUM_5
+#define AUDIO_CODEC_I2C_SCL_PIN  GPIO_NUM_6
+#define AUDIO_I2S_GPIO_MCLK      GPIO_NUM_7   // MCK
+#define AUDIO_I2S_GPIO_BCLK      GPIO_NUM_15  // BCK
+#define AUDIO_I2S_GPIO_DIN       GPIO_NUM_16  // DO: codec -> ESP (mics)
+#define AUDIO_I2S_GPIO_WS        GPIO_NUM_17  // WS
+#define AUDIO_I2S_GPIO_DOUT      GPIO_NUM_18  // DI: ESP -> codec (speaker)
+#define AUDIO_CODEC_ES8311_ADDR  ES8311_CODEC_DEFAULT_ADDR
+#define AUDIO_CODEC_ES7210_ADDR  ES7210_CODEC_DEFAULT_ADDR
+
+#else
+
 #define AUDIO_INPUT_SAMPLE_RATE  16000
 #define AUDIO_OUTPUT_SAMPLE_RATE 24000
 
 // 如果使用 Duplex I2S 模式，请注释下面一行
 #define AUDIO_I2S_METHOD_SIMPLEX
 
-#ifdef AUDIO_I2S_METHOD_SIMPLEX
+#endif
+
+#if defined(AUDIO_I2S_METHOD_SIMPLEX)
 
 #define AUDIO_I2S_MIC_GPIO_WS   GPIO_NUM_4
 #define AUDIO_I2S_MIC_GPIO_SCK  GPIO_NUM_5
@@ -18,7 +39,7 @@
 #define AUDIO_I2S_SPK_GPIO_BCLK GPIO_NUM_15
 #define AUDIO_I2S_SPK_GPIO_LRCK GPIO_NUM_16
 
-#else
+#elif !defined(CONFIG_RSA_AUDIO_ES8311_ES7210)
 
 #define AUDIO_I2S_GPIO_WS GPIO_NUM_4
 #define AUDIO_I2S_GPIO_BCLK GPIO_NUM_5
@@ -301,6 +322,10 @@
 
 
 // A MCP Test: Control a lamp
+#ifdef CONFIG_RSA_AUDIO_ES8311_ES7210
+#define LAMP_GPIO GPIO_NUM_8   // GPIO 18 is the codec DI line on this build
+#else
 #define LAMP_GPIO GPIO_NUM_18
+#endif
 
 #endif // _BOARD_CONFIG_H_

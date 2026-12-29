@@ -27,7 +27,7 @@
 #define TAG "HaMqtt"
 
 static RsaSimplexCodec* RsaCodec() {
-#ifdef AUDIO_I2S_METHOD_SIMPLEX
+#if defined(AUDIO_I2S_METHOD_SIMPLEX) || defined(CONFIG_RSA_AUDIO_ES8311_ES7210)
     return static_cast<RsaSimplexCodec*>(Board::GetInstance().GetAudioCodec());
 #else
     return nullptr;

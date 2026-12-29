@@ -1,7 +1,12 @@
-// rsa: simplex I2S codec with adjustable mic gain and level metering (mic in / speaker out)
+// rsa: codec wrapper with adjustable mic gain, level metering and speaker EQ.
+// v55: a template over the base codec, so the same features work on the simplex
+// I2S build (MAX98357A + ICS-43434) and on the ES8311 + ES7210 AEC board.
 #pragma once
 
 #include "codecs/no_audio_codec.h"
+#ifdef CONFIG_RSA_AUDIO_ES8311_ES7210
+#include "codecs/box_audio_codec.h"
+#endif
 #include "settings.h"
 
 #include <esp_ae_eq.h>
@@ -14,9 +19,10 @@
 #include <mutex>
 #include <vector>
 
-class RsaSimplexCodec : public NoAudioCodecSimplex {
+template <class Base>
+class RsaCodecT : public Base {
 public:
-    using NoAudioCodecSimplex::NoAudioCodecSimplex;
+    using Base::Base;
 
     // Peak levels 0..100 (dBFS mapped from -60..0), read by the UI.
     static inline std::atomic<int> in_level{0};
@@ -72,10 +78,13 @@ public:
 
 protected:
     int Read(int16_t* dest, int samples) override {
-        int n = NoAudioCodecSimplex::Read(dest, samples);
+        int n = Base::Read(dest, samples);
         const int gain = gain_q8_.load();
+        // Interleaved input: with a playback reference the layout is mic, ref, mic, ref...
+        // Gain and metering touch only the mic channel; the AEC reference stays untouched.
+        const int ch = std::max(1, this->input_channels());
         int peak = 0;
-        for (int i = 0; i < n; i++) {
+        for (int i = 0; i < n; i += ch) {
             int32_t v = dest[i];
             if (gain != 256) {
                 v = (v * gain) >> 8;
@@ -94,7 +103,7 @@ protected:
             peak = std::max(peak, std::abs(static_cast<int>(data[i])));
         }
         // the base class scales by (volume/100)^2, mirror that for the meter
-        const float vol = output_volume() / 100.0f;
+        const float vol = this->output_volume() / 100.0f;
         out_level.store(PeakToPercent(static_cast<int>(peak * vol * vol)), std::memory_order_relaxed);
         {
             std::lock_guard<std::mutex> lock(eq_mutex_);
@@ -108,7 +117,7 @@ protected:
                 data = eq_buf_.data();
             }
         }
-        return NoAudioCodecSimplex::Write(data, samples);
+        return Base::Write(data, samples);
     }
 
 private:
@@ -125,7 +134,7 @@ private:
         bool any = false;
         for (int g : eq_db_) any |= g != 0;
         if (!any) return false;
-        const int sr = output_sample_rate();
+        const int sr = this->output_sample_rate();
         if (!eq_handle_) {
             esp_ae_eq_filter_para_t para[kEqBands] = {};
             for (int i = 0; i < kEqBands; i++) {
@@ -177,3 +186,10 @@ private:
         return std::clamp(static_cast<int>((db + 60.0f) * (100.0f / 60.0f)), 0, 100);
     }
 };
+
+// The board's codec type. Kept under the old name so the web UI / HA / tools code is unchanged.
+#ifdef CONFIG_RSA_AUDIO_ES8311_ES7210
+using RsaSimplexCodec = RsaCodecT<BoxAudioCodec>;
+#else
+using RsaSimplexCodec = RsaCodecT<NoAudioCodecSimplex>;
+#endif
