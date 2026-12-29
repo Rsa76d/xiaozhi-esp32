@@ -7,6 +7,7 @@
 #include <freertos/semphr.h>
 
 #include <memory>
+#include <cstdint>
 #include <string>
 
 class HaMqtt {
@@ -44,4 +45,6 @@ private:
     bool started_ = false;
     std::string last_ip_;
     int last_heroine_ = 0;  // v47
+    int last_extra_ = INT32_MIN;  // v64: barge-in / mic2 / EQ change detector
+    void PublishExtras();
 };

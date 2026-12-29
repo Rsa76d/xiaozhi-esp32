@@ -24,6 +24,16 @@
 #include <algorithm>
 #include <cstdlib>
 
+// v64: second mic flag (applied at boot), read once
+static int RsaMic2Flag() {
+#ifdef CONFIG_RSA_AUDIO_ES8311_ES7210
+    static const int v = Settings("rsa", false).GetInt("mic2", 1) != 0;
+    return v;
+#else
+    return -1;
+#endif
+}
+
 #define TAG "HaMqtt"
 
 static RsaSimplexCodec* RsaCodec() {
@@ -162,6 +172,9 @@ bool HaMqtt::Connect() {
     mqtt_->Subscribe(base_ + "/mic_ns/set");
     mqtt_->Subscribe(base_ + "/mic_agc/set");
     mqtt_->Subscribe(base_ + "/heroine/set");
+    mqtt_->Subscribe(base_ + "/barge/set");  // v64
+    if (RsaMic2Flag() >= 0) mqtt_->Subscribe(base_ + "/mic2/set");
+    for (int i = 0; i < RsaSimplexCodec::kEqBands; i++) mqtt_->Subscribe(base_ + "/eq" + std::to_string(i) + "/set");
     mqtt_->Subscribe("homeassistant/status");
     rediscover_ = true;
     return true;
@@ -205,6 +218,31 @@ void HaMqtt::HandleMessage(const std::string& topic, const std::string& payload)
         const bool on = payload == "ON";
         const bool ns = topic == base_ + "/mic_ns/set";
         app.Schedule([on, ns]() { ns ? RsaPrefs::SetNs(on) : RsaPrefs::SetAgc(on); });
+    } else if (topic == base_ + "/barge/set") {
+        const bool on = payload == "ON";
+        app.Schedule([on]() { RsaPrefs::SetBargeIn(on); });
+    } else if (topic == base_ + "/mic2/set") {
+        const int on = payload == "ON" ? 1 : 0;
+        if (on != RsaMic2Flag()) {
+            Settings st("rsa", true);
+            st.SetInt("mic2", on);  // applied at the next boot
+            st.SetInt("mic2_try", 0);
+            Pub("mic2", on ? "ON" : "OFF");
+            RsaPrefs::RestartSoon();
+        }
+    } else if (topic.rfind(base_ + "/eq", 0) == 0 && topic.size() > 4 &&
+               topic.compare(topic.size() - 4, 4, "/set") == 0) {
+        const int band = atoi(topic.c_str() + base_.size() + 3);
+        const int db = std::clamp(atoi(payload.c_str()), -RsaSimplexCodec::kEqMaxDb, RsaSimplexCodec::kEqMaxDb);
+        if (band >= 0 && band < RsaSimplexCodec::kEqBands) {
+            app.Schedule([band, db]() {
+                if (auto codec = RsaCodec()) {
+                    auto g = codec->GetEq();
+                    g[band] = db;
+                    codec->SetEq(g);
+                }
+            });
+        }
     } else if (topic == base_ + "/heroine/set") {
         for (int i = 0; i < g_rsa_heroine_count; i++) {
             if (payload == kRsaHeroineNames[i] && g_rsa_set_heroine) g_rsa_set_heroine(i + 1);
@@ -344,6 +382,36 @@ void HaMqtt::PublishDiscovery() {
     cJSON_AddStringToObject(c, "command_topic", (base_ + "/mic_ns/set").c_str());
     send("switch", "mic_ns", c);
 
+    // v64: barge-in, second mic, speaker EQ
+    c = entity("switch", "barge", "Barge-in by wake word", "mdi:account-voice");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/barge").c_str());
+    cJSON_AddStringToObject(c, "command_topic", (base_ + "/barge/set").c_str());
+    send("switch", "barge", c);
+
+    if (RsaMic2Flag() >= 0) {
+        c = entity("switch", "mic2", "Second microphone", "mdi:microphone-plus");
+        cJSON_AddStringToObject(c, "state_topic", (base_ + "/mic2").c_str());
+        cJSON_AddStringToObject(c, "command_topic", (base_ + "/mic2/set").c_str());
+        send("switch", "mic2", c);
+    }
+
+    if (RsaCodec()) {
+        for (int i = 0; i < RsaSimplexCodec::kEqBands; i++) {
+            const uint32_t f = RsaSimplexCodec::kEqFreqs[i];
+            const std::string id = "eq" + std::to_string(i);
+            const std::string name = "EQ " + (f >= 1000 ? std::to_string(f / 1000) + " kHz" : std::to_string(f) + " Hz");
+            c = entity("number", id.c_str(), name.c_str(), "mdi:equalizer");
+            cJSON_AddStringToObject(c, "state_topic", (base_ + "/" + id).c_str());
+            cJSON_AddStringToObject(c, "command_topic", (base_ + "/" + id + "/set").c_str());
+            cJSON_AddNumberToObject(c, "min", -RsaSimplexCodec::kEqMaxDb);
+            cJSON_AddNumberToObject(c, "max", RsaSimplexCodec::kEqMaxDb);
+            cJSON_AddNumberToObject(c, "step", 1);
+            cJSON_AddStringToObject(c, "unit_of_measurement", "dB");
+            cJSON_AddStringToObject(c, "mode", "slider");
+            send("number", id.c_str(), c);
+        }
+    }
+
     c = entity("switch", "mic_agc", "Mic AGC", "mdi:tune-vertical");
     cJSON_AddStringToObject(c, "state_topic", (base_ + "/mic_agc").c_str());
     cJSON_AddStringToObject(c, "command_topic", (base_ + "/mic_agc/set").c_str());
@@ -413,10 +481,20 @@ void HaMqtt::PublishAll() {
     Pub("mic_ns", RsaPrefs::mic_ns.load() ? "ON" : "OFF");
     Pub("mic_agc", RsaPrefs::mic_agc.load() ? "ON" : "OFF");
     if (g_rsa_heroine > 0) Pub("heroine", kRsaHeroineNames[g_rsa_heroine - 1]);
+    PublishExtras();
     if (RsaLcd::available()) {
         Pub("lcd_vcom", std::to_string(RsaLcd::vcom()));
         Pub("lcd_gamma", std::to_string(RsaLcd::gamma()));
         Pub("lcd_contrast", std::to_string(RsaLcd::contrast()));
+    }
+}
+
+void HaMqtt::PublishExtras() {
+    Pub("barge", RsaAudio::barge_in.load() ? "ON" : "OFF");
+    if (RsaMic2Flag() >= 0) Pub("mic2", RsaMic2Flag() ? "ON" : "OFF");
+    if (auto codec = RsaCodec()) {
+        auto g = codec->GetEq();
+        for (int i = 0; i < static_cast<int>(g.size()); i++) Pub("eq" + std::to_string(i), std::to_string(g[i]));
     }
 }
 
@@ -461,6 +539,7 @@ void HaMqtt::Run() {
             last_gamma = -1;
             last_contrast = -1;
             last_mic = -1;
+            last_extra_ = INT32_MIN;
         }
 
         if (rediscover_) {
@@ -503,6 +582,16 @@ void HaMqtt::Run() {
             }
         }
 
+        {  // v64: barge-in / second mic / EQ, published when anything changes
+            int h = RsaAudio::barge_in.load() * 3 + RsaMic2Flag();
+            if (auto codec = RsaCodec()) {
+                for (int g : codec->GetEq()) h = h * 31 + g + 12;
+            }
+            if (h != last_extra_) {
+                last_extra_ = h;
+                PublishExtras();
+            }
+        }
         if (RsaLcd::available()) {
             if (RsaLcd::vcom() != last_vcom) {
                 last_vcom = RsaLcd::vcom();
