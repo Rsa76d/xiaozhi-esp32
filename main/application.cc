@@ -1,6 +1,5 @@
 #include "application.h"
 #include "rsa_audio_stats.h"
-#include "audio/engines/rsa_afe_hooks.h"
 #include "assets.h"
 #include "assets/lang_config.h"
 #include "audio_codec.h"
@@ -1043,7 +1042,6 @@ void Application::HandleStateChangedEvent() {
     auto display = board.GetDisplay();
     auto led = board.GetLed();
     led->OnStateChanged();
-    RsaAfeSetSpeaking(new_state == kDeviceStateSpeaking);  // rsa v62
 
     switch (new_state) {
         case kDeviceStateUnknown:

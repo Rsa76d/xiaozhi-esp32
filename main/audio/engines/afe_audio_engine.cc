@@ -50,12 +50,6 @@ bool RsaAfeSetNs(bool on) {
     return true;
 }
 
-static std::atomic<bool> g_rsa_speaking{false};
-
-void RsaAfeSetSpeaking(bool speaking) {
-    if (g_rsa_speaking.exchange(speaking) != speaking && g_rsa_ctrl_dirty) *g_rsa_ctrl_dirty = true;
-}
-
 bool RsaAfeSetAgc(bool on) {
     if (!g_rsa_iface || !g_rsa_data || !g_rsa_agc_built) return false;
     auto fn = on ? g_rsa_iface->enable_agc : g_rsa_iface->disable_agc;
@@ -493,8 +487,7 @@ void AfeAudioEngine::ApplyAfeControls() {
         }
     }
     if (codec_->input_reference()) {
-        // rsa v62: wake-word AEC only while speaking (see RsaAfeSetSpeaking)
-        const bool enable_aec = ((bits & kWakeWordEnabled) && g_rsa_speaking.load()) ||
+        const bool enable_aec = (bits & kWakeWordEnabled) ||
                                 (device_aec_enabled_.load() && (bits & kVoiceProcessingEnabled));
         if (enable_aec) {
             afe_iface_->enable_aec(afe_data_);

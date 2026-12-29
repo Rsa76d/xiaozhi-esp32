@@ -15,10 +15,6 @@ struct RsaWakeStats {
 };
 
 bool RsaAfeSetNs(bool on);
-// v62: AEC runs only while the device is speaking (for barge-in by the wake word). While idle
-// or listening there is no echo, and AEC on the noisy reference channel only damaged the
-// user's speech and the wake word. Called by Application on every state change.
-void RsaAfeSetSpeaking(bool speaking);
 bool RsaAfeSetAgc(bool on);
 // pct 40..95 sets the WakeNet threshold, anything else restores the model default.
 bool RsaAfeSetWakeThreshold(int pct);
