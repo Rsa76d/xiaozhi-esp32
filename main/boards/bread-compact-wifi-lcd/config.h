@@ -14,9 +14,12 @@
 #define AUDIO_CODEC_I2C_SCL_PIN  GPIO_NUM_6
 #define AUDIO_I2S_GPIO_MCLK      GPIO_NUM_7   // MCK
 #define AUDIO_I2S_GPIO_BCLK      GPIO_NUM_15  // BCK
-#define AUDIO_I2S_GPIO_DIN       GPIO_NUM_16  // DO: codec -> ESP (mics)
+// v58 test: treat the board's DO/DI labels as MCU-side (v57 read them as codec-side and
+// gave a constant speaker buzz with the mic meter stuck at max). Wires unchanged: DO pin -> GPIO16,
+// DI pin -> GPIO18; firmware now sends audio on 16 and reads mics on 18.
+#define AUDIO_I2S_GPIO_DOUT      GPIO_NUM_16  // "DO" pin: ESP -> codec (speaker)
 #define AUDIO_I2S_GPIO_WS        GPIO_NUM_17  // WS
-#define AUDIO_I2S_GPIO_DOUT      GPIO_NUM_18  // DI: ESP -> codec (speaker)
+#define AUDIO_I2S_GPIO_DIN       GPIO_NUM_18  // "DI" pin: codec -> ESP (mics)
 #define AUDIO_CODEC_ES8311_ADDR  ES8311_CODEC_DEFAULT_ADDR
 #define AUDIO_CODEC_ES7210_ADDR  ES7210_CODEC_DEFAULT_ADDR
 

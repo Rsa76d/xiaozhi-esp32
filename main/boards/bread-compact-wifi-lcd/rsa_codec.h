@@ -33,16 +33,23 @@ public:
     static inline std::atomic<int> out_level{0};
 
     static constexpr int kMaxMicGainDb = 24;
+#ifdef CONFIG_RSA_AUDIO_ES8311_ES7210
+    // v58: own NVS key so the gain tuned for the old ICS-43434 does not stack on top of
+    // the ES7210 hardware gain.
+    static constexpr const char* kMicGainKey = "mic_gain_es";
+#else
+    static constexpr const char* kMicGainKey = "mic_gain_db";
+#endif
 
     void LoadMicGain() {
         Settings settings("rsa", false);
-        ApplyMicGain(settings.GetInt("mic_gain_db", 0));
+        ApplyMicGain(settings.GetInt(kMicGainKey, 0));
     }
 
     void SetMicGainDb(int db) {
         ApplyMicGain(db);
         Settings settings("rsa", true);
-        settings.SetInt("mic_gain_db", mic_gain_db_.load());
+        settings.SetInt(kMicGainKey, mic_gain_db_.load());
     }
 
     int mic_gain_db() const { return mic_gain_db_.load(); }

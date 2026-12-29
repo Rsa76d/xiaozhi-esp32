@@ -832,7 +832,10 @@ public:
             static RsaSimplexCodec audio_codec(bus, AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
                 AUDIO_I2S_GPIO_MCLK, AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS, AUDIO_I2S_GPIO_DOUT,
                 AUDIO_I2S_GPIO_DIN, AUDIO_CODEC_PA_PIN, AUDIO_CODEC_ES8311_ADDR, es7210_addr,
-                AUDIO_INPUT_REFERENCE);
+                AUDIO_INPUT_REFERENCE,
+                // v58: as on the Lichuang szpi board this module copies: MIC1 at 28 dB,
+                // physical MIC3 is the playback reference at 0 dB
+                28.0f, 2, 0.0f);
             audio_codec.LoadMicGain();
             audio_codec.LoadEq();
             ESP_LOGI(TAG, "rsa: codec ready");
