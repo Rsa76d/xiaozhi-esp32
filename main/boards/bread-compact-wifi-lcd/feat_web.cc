@@ -22,7 +22,7 @@ namespace {
 
 RsaSimplexCodec* Codec() {
 #if defined(AUDIO_I2S_METHOD_SIMPLEX) || defined(CONFIG_RSA_AUDIO_ES8311_ES7210)
-    return static_cast<RsaSimplexCodec*>(Board::GetInstance().GetAudioCodec());
+    return g_rsa_codec_ok ? static_cast<RsaSimplexCodec*>(Board::GetInstance().GetAudioCodec()) : nullptr;
 #else
     return nullptr;
 #endif

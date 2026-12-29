@@ -19,6 +19,10 @@
 #include <mutex>
 #include <vector>
 
+// v56: false when the codec board did not answer on I2C and a dummy codec is used instead;
+// the web / HA / tools code then gets nullptr instead of a wrong cast.
+inline bool g_rsa_codec_ok = true;
+
 template <class Base>
 class RsaCodecT : public Base {
 public:

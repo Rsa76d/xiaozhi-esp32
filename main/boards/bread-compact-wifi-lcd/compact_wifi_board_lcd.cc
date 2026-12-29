@@ -43,6 +43,9 @@ LV_FONT_DECLARE(font_noto_sans_basic_14_1);
 
 #include <esp_log.h>
 #include <driver/i2c_master.h>
+#ifdef CONFIG_RSA_AUDIO_ES8311_ES7210
+#include "codecs/dummy_audio_codec.h"
+#endif
 #include <esp_lcd_panel_vendor.h>
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
@@ -779,8 +782,11 @@ public:
 
     virtual AudioCodec* GetAudioCodec() override {
 #if defined(CONFIG_RSA_AUDIO_ES8311_ES7210)
-        // rsa v55: ES8311 + ES7210 AEC board, same gain / meters / EQ wrapper
-        static i2c_master_bus_handle_t i2c_bus = [] {
+        // rsa v55: ES8311 + ES7210 AEC board, same gain / meters / EQ wrapper.
+        // v56: probe the chips first; if they do not answer, run without sound and say why
+        // on the screen instead of crashing in the codec driver (boot loop).
+        static AudioCodec* codec = [this]() -> AudioCodec* {
+            std::string err;
             i2c_master_bus_handle_t bus = nullptr;
             i2c_master_bus_config_t cfg = {};
             cfg.i2c_port = I2C_NUM_0;
@@ -789,19 +795,45 @@ public:
             cfg.clk_source = I2C_CLK_SRC_DEFAULT;
             cfg.glitch_ignore_cnt = 7;
             cfg.flags.enable_internal_pullup = 1;
-            ESP_ERROR_CHECK(i2c_new_master_bus(&cfg, &bus));
-            return bus;
-        }();
-        static RsaSimplexCodec audio_codec(i2c_bus, AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
-            AUDIO_I2S_GPIO_MCLK, AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS, AUDIO_I2S_GPIO_DOUT,
-            AUDIO_I2S_GPIO_DIN, AUDIO_CODEC_PA_PIN, AUDIO_CODEC_ES8311_ADDR, AUDIO_CODEC_ES7210_ADDR,
-            AUDIO_INPUT_REFERENCE);
-        static bool gain_loaded = false;
-        if (!gain_loaded) {
-            gain_loaded = true;
+            esp_err_t e = i2c_new_master_bus(&cfg, &bus);
+            if (e != ESP_OK) {
+                err = std::string("I2C bus: ") + esp_err_to_name(e);
+            } else {
+                std::string found;
+                for (uint8_t a = 0x08; a < 0x78; a++) {
+                    if (i2c_master_probe(bus, a, 20) == ESP_OK) {
+                        char b[8];
+                        snprintf(b, sizeof(b), " 0x%02X", a);
+                        found += b;
+                    }
+                }
+                ESP_LOGI(TAG, "rsa: I2C scan (SDA %d, SCL %d):%s", AUDIO_CODEC_I2C_SDA_PIN,
+                         AUDIO_CODEC_I2C_SCL_PIN, found.empty() ? " nothing" : found.c_str());
+                const bool dac = i2c_master_probe(bus, AUDIO_CODEC_ES8311_ADDR >> 1, 50) == ESP_OK;
+                const bool adc = i2c_master_probe(bus, AUDIO_CODEC_ES7210_ADDR >> 1, 50) == ESP_OK;
+                if (!dac || !adc) {
+                    err = std::string("Кодек не знайдено: ") + (dac ? "" : "ES8311(0x18) ") +
+                          (adc ? "" : "ES7210(0x40) ") + "I2C:" + (found.empty() ? " нічого" : found);
+                }
+            }
+            if (!err.empty()) {
+                ESP_LOGE(TAG, "rsa: %s", err.c_str());
+                g_rsa_codec_ok = false;
+                if (display_) display_->SetChatMessage("system", err.c_str());
+                static DummyAudioCodec dummy(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE);
+                return &dummy;
+            }
+            ESP_LOGI(TAG, "rsa: ES8311 + ES7210 found, starting codec");
+            static RsaSimplexCodec audio_codec(bus, AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
+                AUDIO_I2S_GPIO_MCLK, AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS, AUDIO_I2S_GPIO_DOUT,
+                AUDIO_I2S_GPIO_DIN, AUDIO_CODEC_PA_PIN, AUDIO_CODEC_ES8311_ADDR, AUDIO_CODEC_ES7210_ADDR,
+                AUDIO_INPUT_REFERENCE);
             audio_codec.LoadMicGain();
             audio_codec.LoadEq();
-        }
+            ESP_LOGI(TAG, "rsa: codec ready");
+            return &audio_codec;
+        }();
+        return codec;
 #elif defined(AUDIO_I2S_METHOD_SIMPLEX)
         // rsa: codec with mic gain + level meters
         static RsaSimplexCodec audio_codec(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
@@ -816,7 +848,9 @@ public:
         static NoAudioCodecDuplex audio_codec(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
             AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS, AUDIO_I2S_GPIO_DOUT, AUDIO_I2S_GPIO_DIN);
 #endif
+#if !defined(CONFIG_RSA_AUDIO_ES8311_ES7210)
         return &audio_codec;
+#endif
     }
 
     virtual Display* GetDisplay() override {
