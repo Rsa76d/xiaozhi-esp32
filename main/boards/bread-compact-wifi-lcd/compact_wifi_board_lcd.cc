@@ -787,6 +787,7 @@ public:
         // on the screen instead of crashing in the codec driver (boot loop).
         static AudioCodec* codec = [this]() -> AudioCodec* {
             std::string err;
+            uint8_t es7210_addr = 0;  // 8-bit form, as esp_codec_dev expects
             i2c_master_bus_handle_t bus = nullptr;
             i2c_master_bus_config_t cfg = {};
             cfg.i2c_port = I2C_NUM_0;
@@ -810,10 +811,14 @@ public:
                 ESP_LOGI(TAG, "rsa: I2C scan (SDA %d, SCL %d):%s", AUDIO_CODEC_I2C_SDA_PIN,
                          AUDIO_CODEC_I2C_SCL_PIN, found.empty() ? " nothing" : found.c_str());
                 const bool dac = i2c_master_probe(bus, AUDIO_CODEC_ES8311_ADDR >> 1, 50) == ESP_OK;
-                const bool adc = i2c_master_probe(bus, AUDIO_CODEC_ES7210_ADDR >> 1, 50) == ESP_OK;
-                if (!dac || !adc) {
+                // v57: ES7210 address depends on its AD0/AD1 straps (0x40..0x43, 7-bit);
+                // the "AEC CODEC AUDIO V1.1.0" board answers on 0x41.
+                for (uint8_t a = 0x40; a <= 0x43 && !es7210_addr; a++) {
+                    if (i2c_master_probe(bus, a, 50) == ESP_OK) es7210_addr = a << 1;
+                }
+                if (!dac || !es7210_addr) {
                     err = std::string("Кодек не знайдено: ") + (dac ? "" : "ES8311(0x18) ") +
-                          (adc ? "" : "ES7210(0x40) ") + "I2C:" + (found.empty() ? " нічого" : found);
+                          (es7210_addr ? "" : "ES7210(0x40-43) ") + "I2C:" + (found.empty() ? " нічого" : found);
                 }
             }
             if (!err.empty()) {
@@ -823,10 +828,10 @@ public:
                 static DummyAudioCodec dummy(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE);
                 return &dummy;
             }
-            ESP_LOGI(TAG, "rsa: ES8311 + ES7210 found, starting codec");
+            ESP_LOGI(TAG, "rsa: ES8311 0x18 + ES7210 0x%02X found, starting codec", es7210_addr >> 1);
             static RsaSimplexCodec audio_codec(bus, AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
                 AUDIO_I2S_GPIO_MCLK, AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS, AUDIO_I2S_GPIO_DOUT,
-                AUDIO_I2S_GPIO_DIN, AUDIO_CODEC_PA_PIN, AUDIO_CODEC_ES8311_ADDR, AUDIO_CODEC_ES7210_ADDR,
+                AUDIO_I2S_GPIO_DIN, AUDIO_CODEC_PA_PIN, AUDIO_CODEC_ES8311_ADDR, es7210_addr,
                 AUDIO_INPUT_REFERENCE);
             audio_codec.LoadMicGain();
             audio_codec.LoadEq();
