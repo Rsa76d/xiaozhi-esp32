@@ -1,5 +1,7 @@
 #include "audio_service.h"
 #include "rsa_audio_stats.h"
+
+#include <cmath>
 #include <esp_log.h>
 #include <cstring>
 
@@ -86,6 +88,17 @@ void AudioService::Initialize(AudioCodec* codec) {
     audio_engine_ = std::make_unique<LiteAudioEngine>();
 #endif
     audio_engine_->OnOutput([this](std::vector<int16_t>&& data) {
+        // rsa v65: attenuate the uplink while the device is speaking (see RsaAudio::duck_db)
+        const int duck = RsaAudio::duck_db.load();
+        if (duck > 0 && RsaAudio::speaking.load()) {
+            static int cached_db = -1;
+            static int32_t q15 = 32767;
+            if (duck != cached_db) {
+                cached_db = duck;
+                q15 = static_cast<int32_t>(std::pow(10.0f, -duck / 20.0f) * 32767.0f);
+            }
+            for (auto& s : data) s = static_cast<int16_t>((static_cast<int32_t>(s) * q15) >> 15);
+        }
         PushTaskToEncodeQueue(kAudioTaskTypeEncodeToSendQueue, std::move(data));
     });
     audio_engine_->OnVadStateChange([this](bool speaking) {

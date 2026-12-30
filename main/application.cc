@@ -1042,6 +1042,7 @@ void Application::HandleStateChangedEvent() {
     auto display = board.GetDisplay();
     auto led = board.GetLed();
     led->OnStateChanged();
+    RsaAudio::speaking = new_state == kDeviceStateSpeaking;  // rsa v65: uplink ducking
 
     switch (new_state) {
         case kDeviceStateUnknown:

@@ -245,6 +245,7 @@ esp_err_t StatusGet(httpd_req_t* req) {
     cJSON_AddNumberToObject(j, "mic_agc", RsaPrefs::mic_agc);
     cJSON_AddNumberToObject(j, "wake_thr", RsaPrefs::wake_thr);
     cJSON_AddNumberToObject(j, "buf", RsaAudio::prebuffer_ms.load());
+    cJSON_AddNumberToObject(j, "duck", RsaAudio::duck_db.load());
     cJSON_AddNumberToObject(j, "barge", RsaAudio::barge_in.load());
     cJSON_AddNumberToObject(j, "gap_net", RsaAudio::underrun_net.load());
     cJSON_AddBoolToObject(j, "wk_on", RsaWakeStats::wakenet_on.load());
@@ -401,6 +402,8 @@ esp_err_t SetPost(httpd_req_t* req) {
         s.SetInt("mic2_try", 0);
     } else if (key == "heroine") {
         if (g_rsa_set_heroine) g_rsa_set_heroine(v);
+    } else if (key == "duck") {
+        RsaPrefs::SetDuckDb(v);
     } else if (key == "buf") {
         RsaPrefs::SetBufferMs(v);
     } else if (key == "barge") {

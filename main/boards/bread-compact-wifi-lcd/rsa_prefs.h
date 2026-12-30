@@ -39,11 +39,16 @@ public:
         wake_thr = s.GetInt("wake_thr_a", 0);
         RsaAudio::prebuffer_ms = std::clamp<int>(s.GetInt("buf_ms", 180), 0, 600);
         RsaAudio::barge_in = s.GetInt("barge", 1) != 0;
+        RsaAudio::duck_db = std::clamp<int>(s.GetInt("duck_db", 0), 0, 24);
     }
 
     static void SetBufferMs(int ms) {
         RsaAudio::prebuffer_ms = std::clamp(ms, 0, 600);
         Settings("rsa", true).SetInt("buf_ms", RsaAudio::prebuffer_ms);
+    }
+    static void SetDuckDb(int db) {  // v65
+        RsaAudio::duck_db = std::clamp(db, 0, 24);
+        Settings("rsa", true).SetInt("duck_db", RsaAudio::duck_db);
     }
     static void SetBargeIn(bool on) {
         RsaAudio::barge_in = on;

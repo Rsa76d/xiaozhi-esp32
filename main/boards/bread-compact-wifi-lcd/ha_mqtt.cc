@@ -173,6 +173,7 @@ bool HaMqtt::Connect() {
     mqtt_->Subscribe(base_ + "/mic_agc/set");
     mqtt_->Subscribe(base_ + "/heroine/set");
     mqtt_->Subscribe(base_ + "/barge/set");  // v64
+    mqtt_->Subscribe(base_ + "/duck/set");   // v65
     if (RsaMic2Flag() >= 0) mqtt_->Subscribe(base_ + "/mic2/set");
     for (int i = 0; i < RsaSimplexCodec::kEqBands; i++) mqtt_->Subscribe(base_ + "/eq" + std::to_string(i) + "/set");
     mqtt_->Subscribe("homeassistant/status");
@@ -218,6 +219,9 @@ void HaMqtt::HandleMessage(const std::string& topic, const std::string& payload)
         const bool on = payload == "ON";
         const bool ns = topic == base_ + "/mic_ns/set";
         app.Schedule([on, ns]() { ns ? RsaPrefs::SetNs(on) : RsaPrefs::SetAgc(on); });
+    } else if (topic == base_ + "/duck/set") {
+        const int db = atoi(payload.c_str());
+        app.Schedule([db]() { RsaPrefs::SetDuckDb(db); });
     } else if (topic == base_ + "/barge/set") {
         const bool on = payload == "ON";
         app.Schedule([on]() { RsaPrefs::SetBargeIn(on); });
@@ -388,6 +392,16 @@ void HaMqtt::PublishDiscovery() {
     cJSON_AddStringToObject(c, "command_topic", (base_ + "/barge/set").c_str());
     send("switch", "barge", c);
 
+    c = entity("number", "duck", "Mic ducking while speaking", "mdi:microphone-minus");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/duck").c_str());
+    cJSON_AddStringToObject(c, "command_topic", (base_ + "/duck/set").c_str());
+    cJSON_AddNumberToObject(c, "min", 0);
+    cJSON_AddNumberToObject(c, "max", 24);
+    cJSON_AddNumberToObject(c, "step", 3);
+    cJSON_AddStringToObject(c, "unit_of_measurement", "dB");
+    cJSON_AddStringToObject(c, "mode", "slider");
+    send("number", "duck", c);
+
     if (RsaMic2Flag() >= 0) {
         c = entity("switch", "mic2", "Second microphone", "mdi:microphone-plus");
         cJSON_AddStringToObject(c, "state_topic", (base_ + "/mic2").c_str());
@@ -491,6 +505,7 @@ void HaMqtt::PublishAll() {
 
 void HaMqtt::PublishExtras() {
     Pub("barge", RsaAudio::barge_in.load() ? "ON" : "OFF");
+    Pub("duck", std::to_string(RsaAudio::duck_db.load()));
     if (RsaMic2Flag() >= 0) Pub("mic2", RsaMic2Flag() ? "ON" : "OFF");
     if (auto codec = RsaCodec()) {
         auto g = codec->GetEq();
@@ -583,7 +598,7 @@ void HaMqtt::Run() {
         }
 
         {  // v64: barge-in / second mic / EQ, published when anything changes
-            int h = RsaAudio::barge_in.load() * 3 + RsaMic2Flag();
+            int h = (RsaAudio::duck_db.load() * 2 + RsaAudio::barge_in.load()) * 3 + RsaMic2Flag();
             if (auto codec = RsaCodec()) {
                 for (int g : codec->GetEq()) h = h * 31 + g + 12;
             }
