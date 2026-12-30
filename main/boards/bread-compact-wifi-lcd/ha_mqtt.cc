@@ -392,7 +392,7 @@ void HaMqtt::PublishDiscovery() {
     cJSON_AddStringToObject(c, "command_topic", (base_ + "/barge/set").c_str());
     send("switch", "barge", c);
 
-    c = entity("number", "duck", "Mic ducking while speaking", "mdi:microphone-minus");
+    c = entity("number", "duck", "Mic ducking while speaking (max)", "mdi:microphone-minus");
     cJSON_AddStringToObject(c, "state_topic", (base_ + "/duck").c_str());
     cJSON_AddStringToObject(c, "command_topic", (base_ + "/duck/set").c_str());
     cJSON_AddNumberToObject(c, "min", 0);

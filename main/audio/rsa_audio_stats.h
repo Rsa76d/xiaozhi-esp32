@@ -15,7 +15,8 @@ struct RsaAudio {
     // Listen for the wake word while speaking (voice barge-in). Off saves CPU during speech.
     static inline std::atomic<bool> barge_in{true};
     // v65: while the device is speaking, the mic audio sent to the server is attenuated by
-    // this many dB (0 = off), so leftover echo stays below the server's speech detector.
+    // up to this many dB (0 = off), so leftover echo stays below the server's speech detector.
+    // v66: scaled by volume - nothing up to 66 %, full value at 100 % (square curve).
     // Only the uplink is touched: AEC and the wake word see the audio unchanged.
     static inline std::atomic<int> duck_db{0};
     static inline std::atomic<bool> speaking{false};

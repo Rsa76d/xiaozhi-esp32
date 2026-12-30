@@ -67,7 +67,7 @@ progress{width:100%}
 
 <section><h2>Мікрофон</h2>
 <div class="row"><label>Чутливість, дБ</label><input type="range" min="0" max="24" data-k="mic_gain"><output></output></div>
-<div class="row"><label>Приглушення під час відповіді, дБ</label><input type="range" min="0" max="24" step="3" data-k="duck"><output></output></div>
+<div class="row"><label>Приглушення під час відповіді (макс., від 66% гучності), дБ</label><input type="range" min="0" max="24" step="3" data-k="duck"><output></output></div>
 <div class="row"><label>Поріг «Alexa», %</label><input type="range" min="0" max="95" step="5" data-k="wake_thr"><output></output></div>
 <div class="row" id="m2w" style="display:none"><label>Другий мікрофон</label><input type="checkbox" id="m2" onchange="setMic2(this.checked?1:0)"></div>
 <div class="row"><label>Шумодав</label><input type="checkbox" id="ns" onchange="setv('ns',this.checked?1:0)"></div>

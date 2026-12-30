@@ -89,13 +89,19 @@ void AudioService::Initialize(AudioCodec* codec) {
 #endif
     audio_engine_->OnOutput([this](std::vector<int16_t>&& data) {
         // rsa v65: attenuate the uplink while the device is speaking (see RsaAudio::duck_db)
-        const int duck = RsaAudio::duck_db.load();
-        if (duck > 0 && RsaAudio::speaking.load()) {
-            static int cached_db = -1;
+        // v66: depends on the speaker volume - none up to 66 %, then rising as a square
+        // up to the full duck_db at 100 % (self-interruption only happens when loud).
+        const int duck_max = RsaAudio::duck_db.load();
+        const int vol = codec_ ? codec_->output_volume() : 100;
+        if (duck_max > 0 && vol > 66 && RsaAudio::speaking.load()) {
+            const int key = duck_max * 1000 + vol;
+            static int cached_key = -1;
             static int32_t q15 = 32767;
-            if (duck != cached_db) {
-                cached_db = duck;
-                q15 = static_cast<int32_t>(std::pow(10.0f, -duck / 20.0f) * 32767.0f);
+            if (key != cached_key) {
+                cached_key = key;
+                const float x = (vol - 66) / 34.0f;
+                const float db = duck_max * x * x;
+                q15 = static_cast<int32_t>(std::pow(10.0f, -db / 20.0f) * 32767.0f);
             }
             for (auto& s : data) s = static_cast<int16_t>((static_cast<int32_t>(s) * q15) >> 15);
         }
