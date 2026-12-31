@@ -15,6 +15,8 @@ struct RsaWakeStats {
 };
 
 bool RsaAfeSetNs(bool on);
+// v69: re-apply AFE controls (AEC mode / speaking state changed).
+void RsaAfeControlsChanged();
 bool RsaAfeSetAgc(bool on);
 // pct 40..95 sets the WakeNet threshold, anything else restores the model default.
 bool RsaAfeSetWakeThreshold(int pct);

@@ -25,6 +25,9 @@
 #include <algorithm>
 #include <cstdlib>
 
+// v69: AEC mode names (web uses 0/1/2, HA a select with these labels)
+static const char* const kAecModeNames[3] = {"Вимкнене", "Увімкнене", "Коли Робік говорить"};
+
 // v64: second mic flag (applied at boot), read once
 static int RsaMic2Flag() {
 #ifdef CONFIG_RSA_AUDIO_ES8311_ES7210
@@ -175,6 +178,7 @@ bool HaMqtt::Connect() {
     mqtt_->Subscribe(base_ + "/heroine/set");
     mqtt_->Subscribe(base_ + "/barge/set");  // v64
     mqtt_->Subscribe(base_ + "/duck/set");   // v65
+    mqtt_->Subscribe(base_ + "/aec/set");    // v69
     if (RsaMic2Flag() >= 0) mqtt_->Subscribe(base_ + "/mic2/set");
     for (int i = 0; i < RsaSimplexCodec::kEqBands; i++) mqtt_->Subscribe(base_ + "/eq" + std::to_string(i) + "/set");
     mqtt_->Subscribe("homeassistant/status");
@@ -220,6 +224,10 @@ void HaMqtt::HandleMessage(const std::string& topic, const std::string& payload)
         const bool on = payload == "ON";
         const bool ns = topic == base_ + "/mic_ns/set";
         app.Schedule([on, ns]() { ns ? RsaPrefs::SetNs(on) : RsaPrefs::SetAgc(on); });
+    } else if (topic == base_ + "/aec/set") {
+        for (int i = 0; i < 3; i++) {
+            if (payload == kAecModeNames[i]) app.Schedule([i]() { RsaPrefs::SetAecMode(i); });
+        }
     } else if (topic == base_ + "/duck/set") {
         const int db = atoi(payload.c_str());
         app.Schedule([db]() { RsaPrefs::SetDuckDb(db); });
@@ -393,6 +401,15 @@ void HaMqtt::PublishDiscovery() {
     cJSON_AddStringToObject(c, "command_topic", (base_ + "/barge/set").c_str());
     send("switch", "barge", c);
 
+    c = entity("select", "aec_mode", "Echo cancellation", "mdi:surround-sound");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/aec").c_str());
+    cJSON_AddStringToObject(c, "command_topic", (base_ + "/aec/set").c_str());
+    {
+        cJSON* opts = cJSON_AddArrayToObject(c, "options");
+        for (const char* n : kAecModeNames) cJSON_AddItemToArray(opts, cJSON_CreateString(n));
+    }
+    send("select", "aec_mode", c);
+
     c = entity("number", "duck", "Mic ducking while speaking (max)", "mdi:microphone-minus");
     cJSON_AddStringToObject(c, "state_topic", (base_ + "/duck").c_str());
     cJSON_AddStringToObject(c, "command_topic", (base_ + "/duck/set").c_str());
@@ -522,6 +539,7 @@ void HaMqtt::PublishAll() {
 void HaMqtt::PublishExtras() {
     Pub("barge", RsaAudio::barge_in.load() ? "ON" : "OFF");
     Pub("duck", std::to_string(RsaAudio::duck_db.load()));
+    Pub("aec", kAecModeNames[std::clamp(RsaAudio::aec_mode.load(), 0, 2)]);
     if (RsaMic2Flag() >= 0) Pub("mic2", RsaMic2Flag() ? "ON" : "OFF");
     if (auto codec = RsaCodec()) {
         auto g = codec->GetEq();
@@ -614,7 +632,7 @@ void HaMqtt::Run() {
         }
 
         {  // v64: barge-in / second mic / EQ, published when anything changes
-            int h = (RsaAudio::duck_db.load() * 2 + RsaAudio::barge_in.load()) * 3 + RsaMic2Flag();
+            int h = ((RsaAudio::aec_mode.load() * 25 + RsaAudio::duck_db.load()) * 2 + RsaAudio::barge_in.load()) * 3 + RsaMic2Flag();
             if (auto codec = RsaCodec()) {
                 for (int g : codec->GetEq()) h = h * 31 + g + 12;
             }

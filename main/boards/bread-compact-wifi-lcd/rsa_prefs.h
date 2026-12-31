@@ -40,11 +40,17 @@ public:
         RsaAudio::prebuffer_ms = std::clamp<int>(s.GetInt("buf_ms", 180), 0, 600);
         RsaAudio::barge_in = s.GetInt("barge", 1) != 0;
         RsaAudio::duck_db = std::clamp<int>(s.GetInt("duck_db", 0), 0, 24);
+        RsaAudio::aec_mode = std::clamp<int>(s.GetInt("aec_mode", 1), 0, 2);
     }
 
     static void SetBufferMs(int ms) {
         RsaAudio::prebuffer_ms = std::clamp(ms, 0, 600);
         Settings("rsa", true).SetInt("buf_ms", RsaAudio::prebuffer_ms);
+    }
+    static void SetAecMode(int m) {  // v69: 0 off, 1 on, 2 only while speaking
+        RsaAudio::aec_mode = std::clamp(m, 0, 2);
+        Settings("rsa", true).SetInt("aec_mode", RsaAudio::aec_mode);
+        RsaAfeControlsChanged();
     }
     static void SetDuckDb(int db) {  // v65
         RsaAudio::duck_db = std::clamp(db, 0, 24);

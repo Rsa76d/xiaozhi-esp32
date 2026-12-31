@@ -70,6 +70,7 @@ progress{width:100%}
 <div class="row"><label>Приглушення під час відповіді (макс., від 66% гучності), дБ</label><input type="range" min="0" max="24" step="3" data-k="duck"><output></output></div>
 <div class="row"><label>Поріг «Alexa», %</label><input type="range" min="0" max="95" step="5" data-k="wake_thr"><output></output></div>
 <div class="row" id="m2w" style="display:none"><label>Другий мікрофон</label><input type="checkbox" id="m2" onchange="setMic2(this.checked?1:0)"></div>
+<div class="row"><label>Ехоподавлення</label><select id="aec" onchange="busy.aec=Date.now();setv('aec',this.value)"><option value="0">Вимкнене</option><option value="1">Увімкнене</option><option value="2">Коли Робік говорить</option></select></div>
 <div class="row"><label>Шумодав</label><input type="checkbox" id="ns" onchange="setv('ns',this.checked?1:0)"></div>
 <div class="row"><label>АРП</label><input type="checkbox" id="agc" onchange="setv('agc',this.checked?1:0)"></div>
 <div class="note">Поріг: менше — чутливіше (але більше хибних спрацювань), 0 — стандарт моделі. Поріг і вимкнення діють одразу; увімкнення шумодава чи АРП перезавантажує колонку.</div></section>
@@ -171,7 +172,7 @@ async function poll(){if(uploading)return;try{const s=await (await fetch('/api/s
  $('tleft').textContent=s.timer?'Залишилось '+s.timer:'Таймер не запущено';
  $('ver').textContent=s.version;$('fwv').textContent=s.version;$('state').textContent=s.state;$('wifi').textContent=s.ssid+' ('+s.rssi+' dBm)';$('ip').textContent=s.ip;
  $('up').textContent=fmtUp(s.uptime);$('mem').textContent=Math.round(s.heap/1024)+' КБ RAM (мін. '+Math.round(s.heap_min/1024)+', блок '+Math.round(s.heap_blk/1024)+'), '+Math.round(s.psram/1024)+' КБ PSRAM';$('mem').style.color=s.heap_min<20480?'#ff4d4d':(s.heap_min<30720?'#ffcc33':'');
- $('ml').style.width=(s.mic_level||0)+'%';if(!busy.ns)$('ns').checked=!!s.mic_ns;$('gnet').textContent=s.gap_net;$('wk_on').textContent=s.wk_on?'так':'ні';$('wk_sp').textContent=s.wk_speech;$('wk_det').textContent=s.wk_det;if(window.lastF!==undefined){$('wk_fps').textContent=Math.round((s.wk_frames-window.lastF)/((Date.now()-window.lastT)/1000))+' кадр/с'}window.lastF=s.wk_frames;window.lastT=Date.now();$('gcpu').textContent=s.gap_cpu;$('barge').checked=!!s.barge;if(!busy.agc)$('agc').checked=!!s.mic_agc;$('sl').style.width=(s.spk_level||0)+'%';
+ $('ml').style.width=(s.mic_level||0)+'%';if(!busy.ns)$('ns').checked=!!s.mic_ns;$('gnet').textContent=s.gap_net;$('wk_on').textContent=s.wk_on?'так':'ні';$('wk_sp').textContent=s.wk_speech;$('wk_det').textContent=s.wk_det;if(s.wk_fps>=0)$('wk_fps').textContent=s.wk_fps+' кадр/с';if(s.aec!==undefined&&!(busy.aec&&Date.now()-busy.aec<3000))$('aec').value=s.aec;$('gcpu').textContent=s.gap_cpu;$('barge').checked=!!s.barge;if(!busy.agc)$('agc').checked=!!s.mic_agc;$('sl').style.width=(s.spk_level||0)+'%';
  document.querySelectorAll('input[data-k]').forEach(el=>{const k=el.dataset.k;if(s[k]===undefined){el.parentElement.style.display='none';return}
   if(s[k+'_max']!==undefined)el.max=s[k+'_max'];if(!busy[k]||Date.now()-busy[k]>3000){el.value=s[k];el.nextElementSibling.textContent=s[k]}});
  if(s.lcd_mhz){$('mhzw').style.display='';if(!busy.mhz)$('mhz').value=s.lcd_mhz}

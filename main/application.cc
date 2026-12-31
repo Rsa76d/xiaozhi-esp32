@@ -1,5 +1,6 @@
 #include "application.h"
 #include "rsa_audio_stats.h"
+#include "engines/rsa_afe_hooks.h"
 #include "assets.h"
 #include "assets/lang_config.h"
 #include "audio_codec.h"
@@ -1043,6 +1044,7 @@ void Application::HandleStateChangedEvent() {
     auto led = board.GetLed();
     led->OnStateChanged();
     RsaAudio::speaking = new_state == kDeviceStateSpeaking;  // rsa v65: uplink ducking
+    RsaAfeControlsChanged();                                  // rsa v69: AEC "while speaking" mode
 
     switch (new_state) {
         case kDeviceStateUnknown:

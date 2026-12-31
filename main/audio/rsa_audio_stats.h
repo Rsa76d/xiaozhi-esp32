@@ -20,4 +20,7 @@ struct RsaAudio {
     // Only the uplink is touched: AEC and the wake word see the audio unchanged.
     static inline std::atomic<int> duck_db{0};
     static inline std::atomic<bool> speaking{false};
+    // v69: echo cancellation mode: 0 = off, 1 = always on, 2 = only while the device speaks
+    // (there is no echo while it is silent; saves ~1/3 of core 0 when idle).
+    static inline std::atomic<int> aec_mode{1};
 };

@@ -4,6 +4,7 @@
 #include "settings.h"
 #include "rsa_afe_hooks.h"
 #include "afe_audio_engine.h"
+#include "rsa_audio_stats.h"
 
 #include <atomic>
 
@@ -41,6 +42,10 @@ static bool g_rsa_agc_built = false;
 // by the AFE task (ApplyAfeControls), like the WakeNet / AEC toggles.
 static std::atomic<bool> g_rsa_ns_want{false};
 static std::atomic<bool>* g_rsa_ctrl_dirty = nullptr;
+
+void RsaAfeControlsChanged() {
+    if (g_rsa_ctrl_dirty) *g_rsa_ctrl_dirty = true;
+}
 
 bool RsaAfeSetNs(bool on) {
     if (!g_rsa_iface || !g_rsa_data || !g_rsa_ns_built) return false;
@@ -487,8 +492,15 @@ void AfeAudioEngine::ApplyAfeControls() {
         }
     }
     if (codec_->input_reference()) {
-        const bool enable_aec = (bits & kWakeWordEnabled) ||
-                                (device_aec_enabled_.load() && (bits & kVoiceProcessingEnabled));
+        bool enable_aec = (bits & kWakeWordEnabled) ||
+                          (device_aec_enabled_.load() && (bits & kVoiceProcessingEnabled));
+        // rsa v69: user-selected AEC mode
+        const int mode = RsaAudio::aec_mode.load();
+        if (mode == 0) {
+            enable_aec = false;
+        } else if (mode == 2) {
+            enable_aec = enable_aec && RsaAudio::speaking.load();
+        }
         if (enable_aec) {
             afe_iface_->enable_aec(afe_data_);
         } else {
