@@ -210,6 +210,7 @@ esp_err_t StatusGet(httpd_req_t* req) {
     }
     if (auto codec = RsaCodec()) {
         cJSON_AddNumberToObject(j, "mic_gain", codec->mic_gain_db());
+        cJSON_AddNumberToObject(j, "hpf", codec->hpf_hz());
         cJSON_AddNumberToObject(j, "mic_level", RsaSimplexCodec::in_level.load());
         cJSON_AddNumberToObject(j, "spk_level", RsaSimplexCodec::out_level.load());
     }
@@ -422,6 +423,8 @@ esp_err_t SetPost(httpd_req_t* req) {
         s.SetInt("mic2_try", 0);
     } else if (key == "heroine") {
         if (g_rsa_set_heroine) g_rsa_set_heroine(v);
+    } else if (key == "hpf") {
+        if (auto codec = RsaCodec()) codec->SetHpfHz(v);
     } else if (key == "aec") {
         RsaPrefs::SetAecMode(v);
     } else if (key == "duck") {

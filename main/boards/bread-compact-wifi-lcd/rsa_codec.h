@@ -44,7 +44,21 @@ public:
     void LoadMicGain() {
         Settings settings("rsa", false);
         ApplyMicGain(settings.GetInt(kMicGainKey, 0));
+        hpf_hz_ = NormalizeHpf(settings.GetInt("mic_hpf", 120));  // v70
     }
+
+    // ---- v70: high-pass filter on the mic channels (before AEC / wake word / uplink).
+    // Cuts rumble, hum and the speaker's own bass shaking the case. 0 = off.
+    static constexpr int kHpfChoices[5] = {0, 80, 120, 150, 200};
+    static int NormalizeHpf(int hz) {
+        for (int c : kHpfChoices) if (hz == c) return c;
+        return 120;
+    }
+    void SetHpfHz(int hz) {
+        hpf_hz_ = NormalizeHpf(hz);
+        Settings("rsa", true).SetInt("mic_hpf", hpf_hz_.load());
+    }
+    int hpf_hz() const { return hpf_hz_.load(); }
 
     void SetMicGainDb(int db) {
         ApplyMicGain(db);
@@ -96,8 +110,37 @@ protected:
         const int ch = std::max(1, this->input_channels());
         const int mics = std::max(1, ch - (this->input_reference() ? 1 : 0));
         int peak = 0;
+        // v70: 2nd-order Butterworth high-pass per mic channel, coefficients cached
+        const int hpf = hpf_hz_.load();
+        const int sr = this->input_sample_rate();
+        if (hpf != hpf_cached_ || sr != hpf_sr_) {
+            hpf_cached_ = hpf;
+            hpf_sr_ = sr;
+            for (auto& z : hpf_z_) z[0] = z[1] = 0.0f;
+            if (hpf > 0 && sr > 0) {
+                const float w = 2.0f * 3.14159265f * hpf / sr;
+                const float cw = std::cos(w), sw = std::sin(w);
+                const float alpha = sw / (2.0f * 0.70710678f);
+                const float a0 = 1.0f + alpha;
+                hb0_ = (1.0f + cw) / 2.0f / a0;
+                hb1_ = -(1.0f + cw) / a0;
+                hb2_ = hb0_;
+                ha1_ = -2.0f * cw / a0;
+                ha2_ = (1.0f - alpha) / a0;
+            }
+        }
         for (int i = 0; i < n; i++) {
-            if (i % ch >= mics) continue;  // leave the AEC reference untouched
+            const int c = i % ch;
+            if (c >= mics) continue;  // leave the AEC reference untouched
+            if (hpf > 0 && c < kMaxHpfCh) {
+                // transposed direct form II
+                const float x = dest[i];
+                auto& z = hpf_z_[c];
+                const float y = hb0_ * x + z[0];
+                z[0] = hb1_ * x - ha1_ * y + z[1];
+                z[1] = hb2_ * x - ha2_ * y;
+                dest[i] = static_cast<int16_t>(std::clamp(y, -32767.0f, 32767.0f));
+            }
             int32_t v = dest[i];
             if (gain != 256) {
                 v = (v * gain) >> 8;
@@ -194,6 +237,13 @@ private:
     }
 
     std::atomic<int> gain_q8_{256};
+    // v70 high-pass state (only touched from the audio input task)
+    static constexpr int kMaxHpfCh = 4;
+    std::atomic<int> hpf_hz_{120};
+    int hpf_cached_ = -1;
+    int hpf_sr_ = 0;
+    float hb0_ = 1, hb1_ = 0, hb2_ = 0, ha1_ = 0, ha2_ = 0;
+    float hpf_z_[kMaxHpfCh][2] = {};
     std::atomic<int> mic_gain_db_{0};
 
     void ApplyMicGain(int db) {

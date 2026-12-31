@@ -27,6 +27,8 @@
 
 // v69: AEC mode names (web uses 0/1/2, HA a select with these labels)
 static const char* const kAecModeNames[3] = {"Вимкнене", "Увімкнене", "Коли Робік говорить"};
+// v70: mic high-pass choices (same order as RsaSimplexCodec::kHpfChoices)
+static const char* const kHpfNames[5] = {"Вимкнено", "80 Гц", "120 Гц", "150 Гц", "200 Гц"};
 
 // v64: second mic flag (applied at boot), read once
 static int RsaMic2Flag() {
@@ -179,6 +181,7 @@ bool HaMqtt::Connect() {
     mqtt_->Subscribe(base_ + "/barge/set");  // v64
     mqtt_->Subscribe(base_ + "/duck/set");   // v65
     mqtt_->Subscribe(base_ + "/aec/set");    // v69
+    mqtt_->Subscribe(base_ + "/hpf/set");    // v70
     if (RsaMic2Flag() >= 0) mqtt_->Subscribe(base_ + "/mic2/set");
     for (int i = 0; i < RsaSimplexCodec::kEqBands; i++) mqtt_->Subscribe(base_ + "/eq" + std::to_string(i) + "/set");
     mqtt_->Subscribe("homeassistant/status");
@@ -224,6 +227,15 @@ void HaMqtt::HandleMessage(const std::string& topic, const std::string& payload)
         const bool on = payload == "ON";
         const bool ns = topic == base_ + "/mic_ns/set";
         app.Schedule([on, ns]() { ns ? RsaPrefs::SetNs(on) : RsaPrefs::SetAgc(on); });
+    } else if (topic == base_ + "/hpf/set") {
+        for (int i = 0; i < 5; i++) {
+            if (payload == kHpfNames[i]) {
+                const int hz = RsaSimplexCodec::kHpfChoices[i];
+                app.Schedule([hz]() {
+                    if (auto codec = RsaCodec()) codec->SetHpfHz(hz);
+                });
+            }
+        }
     } else if (topic == base_ + "/aec/set") {
         for (int i = 0; i < 3; i++) {
             if (payload == kAecModeNames[i]) app.Schedule([i]() { RsaPrefs::SetAecMode(i); });
@@ -410,6 +422,15 @@ void HaMqtt::PublishDiscovery() {
     }
     send("select", "aec_mode", c);
 
+    if (RsaCodec()) {
+        c = entity("select", "mic_hpf", "Mic high-pass", "mdi:sine-wave");
+        cJSON_AddStringToObject(c, "state_topic", (base_ + "/hpf").c_str());
+        cJSON_AddStringToObject(c, "command_topic", (base_ + "/hpf/set").c_str());
+        cJSON* opts = cJSON_AddArrayToObject(c, "options");
+        for (const char* n : kHpfNames) cJSON_AddItemToArray(opts, cJSON_CreateString(n));
+        send("select", "mic_hpf", c);
+    }
+
     c = entity("number", "duck", "Mic ducking while speaking (max)", "mdi:microphone-minus");
     cJSON_AddStringToObject(c, "state_topic", (base_ + "/duck").c_str());
     cJSON_AddStringToObject(c, "command_topic", (base_ + "/duck/set").c_str());
@@ -540,6 +561,11 @@ void HaMqtt::PublishExtras() {
     Pub("barge", RsaAudio::barge_in.load() ? "ON" : "OFF");
     Pub("duck", std::to_string(RsaAudio::duck_db.load()));
     Pub("aec", kAecModeNames[std::clamp(RsaAudio::aec_mode.load(), 0, 2)]);
+    if (auto codec = RsaCodec()) {
+        for (int i = 0; i < 5; i++) {
+            if (RsaSimplexCodec::kHpfChoices[i] == codec->hpf_hz()) Pub("hpf", kHpfNames[i]);
+        }
+    }
     if (RsaMic2Flag() >= 0) Pub("mic2", RsaMic2Flag() ? "ON" : "OFF");
     if (auto codec = RsaCodec()) {
         auto g = codec->GetEq();
@@ -632,7 +658,8 @@ void HaMqtt::Run() {
         }
 
         {  // v64: barge-in / second mic / EQ, published when anything changes
-            int h = ((RsaAudio::aec_mode.load() * 25 + RsaAudio::duck_db.load()) * 2 + RsaAudio::barge_in.load()) * 3 + RsaMic2Flag();
+            int h = RsaCodec() ? RsaCodec()->hpf_hz() : 0;
+            h = h * 7 + ((RsaAudio::aec_mode.load() * 25 + RsaAudio::duck_db.load()) * 2 + RsaAudio::barge_in.load()) * 3 + RsaMic2Flag();
             if (auto codec = RsaCodec()) {
                 for (int g : codec->GetEq()) h = h * 31 + g + 12;
             }
