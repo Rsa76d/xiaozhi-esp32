@@ -189,9 +189,10 @@ SpiLcdDisplay::SpiLcdDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_h
         .panel_handle = panel_,
         .control_handle = nullptr,
         .buffer_size = static_cast<uint32_t>(width_ * 20),
-#if CONFIG_LCD_ILI9341_320X240_RSA
+#if CONFIG_LCD_ILI9341_320X240_RSA && !CONFIG_SR_WN_WN10_ALEXA
         // Two 12.8KB DMA strips: LVGL renders the next strip while SPI DMA
         // sends the previous one, instead of waiting for each transfer.
+        // (v74 test: single strip with WakeNet10, which needs ~25KB more internal RAM)
         .double_buffer = true,
 #else
         .double_buffer = false,

@@ -103,7 +103,7 @@ void HaMqtt::Start() {
     auto suffix = mac.size() > 6 ? mac.substr(mac.size() - 6) : mac;
     id_ = "xiaozhi_" + suffix;
     base_ = "xiaozhi/" + suffix;
-    xTaskCreate(TaskEntry, "ha_mqtt", 6144, this, 2, nullptr);
+    xTaskCreate(TaskEntry, "ha_mqtt", 4096, this, 2, nullptr);
 }
 
 void HaMqtt::OnChat(const char* role, const char* content) {
