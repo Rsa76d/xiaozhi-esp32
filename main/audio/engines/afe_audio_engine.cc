@@ -212,7 +212,13 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
         // rsa: wake-word sensitivity from the web UI (NVS "rsa"/wake_mode: 90 normal, 95 high)
         Settings rsa("rsa", false);
         const bool normal = rsa.GetInt("wake_mode", 95) == 90;
+#if CONFIG_SR_WN_WN10_ALEXA
+        // v75 test: WakeNet10 listens on one (separated) channel only; in 2-channel mode
+        // it did not detect anything with esp-sr 2.6.2.
+        if (false) {
+#else
         if (mic_num >= 2) {
+#endif
             afe_config->wakenet_mode = normal ? DET_MODE_2CH_90 : DET_MODE_2CH_95;
         } else {
             afe_config->wakenet_mode = normal ? DET_MODE_90 : DET_MODE_95;
