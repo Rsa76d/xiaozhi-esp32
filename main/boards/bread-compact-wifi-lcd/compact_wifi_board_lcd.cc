@@ -94,6 +94,23 @@ static const gc9a01_lcd_init_cmd_t gc9107_lcd_init_cmds[] = {
  
 #define TAG "CompactWifiBoardLCD"
 
+// v77: pick day / night volume for the current time and apply it when the period changes
+static void RsaApplyPeriodVolume() {
+    time_t now = time(nullptr);
+    struct tm lt;
+    localtime_r(&now, &lt);
+    if (lt.tm_year < 2025 - 1900) return;  // time not synced yet
+    const int night = (RsaPrefs::night_on.load() && RsaPrefs::InNight(lt.tm_hour * 60 + lt.tm_min)) ? 1 : 0;
+    if (night == RsaPrefs::night_active.load()) return;
+    RsaPrefs::night_active = night;
+    const int vol = night ? RsaPrefs::vol_night.load() : RsaPrefs::vol_day.load();
+    Application::GetInstance().Schedule([vol, night]() {
+        auto codec = Board::GetInstance().GetAudioCodec();
+        if (codec && codec->output_volume() != vol) codec->SetOutputVolume(vol);
+        ESP_LOGI(TAG, "rsa: %s volume %d", night ? "night" : "day", vol);
+    });
+}
+
 // rsa: wraps a const RGB565 array as an LVGL image (no copy, no free)
 class StaticRgb565Image : public LvglImage {
 public:
@@ -582,21 +599,8 @@ private:
             if (lt.tm_year < 2025 - 1900) {
                 return;  // time not synced yet
             }
-            // v71: night mode - switch between day and night volume at the window edges
-            if (RsaPrefs::night_on.load()) {
-                const int night = RsaPrefs::InNight(lt.tm_hour * 60 + lt.tm_min) ? 1 : 0;
-                if (night != RsaPrefs::night_active.load()) {
-                    RsaPrefs::night_active = night;
-                    const int vol = night ? RsaPrefs::vol_night.load() : RsaPrefs::vol_day.load();
-                    Application::GetInstance().Schedule([vol, night]() {
-                        auto codec = Board::GetInstance().GetAudioCodec();
-                        if (codec && codec->output_volume() != vol) codec->SetOutputVolume(vol);
-                        ESP_LOGI(TAG, "rsa: night mode -> %s, volume %d", night ? "night" : "day", vol);
-                    });
-                }
-            } else {
-                RsaPrefs::night_active = -1;
-            }
+            // v71/v77: day / night volume; with night mode off the day volume always applies
+            RsaApplyPeriodVolume();
             const bool is_day = RsaPrefs::IsDay(lt.tm_hour);
             const char* want = is_day ? "light" : "dark";
             auto current = self->display_->GetTheme();
@@ -766,6 +770,7 @@ public:
         boot_button_(BOOT_BUTTON_GPIO) {
         RsaWeb::InstallLogHook();
         RsaPrefs::Load();
+        RsaPrefs::apply_period = RsaApplyPeriodVolume;  // v77
         RsaStaticIp::Install();
         InitializeSpi();
         InitializeLcdDisplay();

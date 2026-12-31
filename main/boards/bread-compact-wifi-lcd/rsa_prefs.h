@@ -23,6 +23,8 @@ public:
     static inline std::atomic<int> vol_day{70};
     static inline std::atomic<int> vol_night{30};
     static inline std::atomic<int> night_active{-1};  // -1 unknown, 0 day, 1 night
+    // v77: set by the board; re-applies the volume of the current period right away
+    static inline void (*apply_period)() = nullptr;
     static bool InNight(int minutes) {
         const int f = night_from, t = night_to;
         if (f == t) return false;
@@ -58,9 +60,10 @@ public:
         vol_day = std::clamp<int>(s.GetInt("vol_day", 70), 0, 100);
         vol_night = std::clamp<int>(s.GetInt("vol_night", 30), 0, 100);
         g_rsa_on_volume = [](int v) {
-            // a volume change while night mode is on becomes the volume of the current period
+            // v77: any volume change becomes the volume of the current period
+            // (night mode off = always day)
             const int a = night_active.load();
-            if (!night_on.load() || a < 0) return;
+            if (a < 0) return;
             auto& slot = a ? vol_night : vol_day;
             if (slot.load() == v) return;
             slot = v;
@@ -91,6 +94,7 @@ public:
             s.SetInt(key, v);
         }
         night_active = -1;
+        if (apply_period) apply_period();
     }
     static void SetAecMode(int m) {  // v69: 0 off, 1 on, 2 only while speaking
         RsaAudio::aec_mode = std::clamp(m, 0, 2);

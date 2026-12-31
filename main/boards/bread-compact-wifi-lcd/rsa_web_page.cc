@@ -38,11 +38,10 @@ progress{width:100%}
 <div class="btns"><button onclick="setv('wake',1)">🎙 Розбудити</button></div></section>
 
 <section><h2>Керування</h2>
-<div class="row"><label>Гучність</label><input type="range" min="0" max="100" data-k="volume"><output></output></div>
-<div class="row"><label>Нічний режим</label><input type="checkbox" id="night_on" onchange="busy.night=Date.now();setv('night_on',this.checked?1:0)"> <span id="night_now" class="note"></span></div>
-<div class="row"><label>Ніч з / до</label><input type="time" id="night_from" onchange="busy.night=Date.now();setv('night_from',tmin(this.value))"> — <input type="time" id="night_to" onchange="busy.night=Date.now();setv('night_to',tmin(this.value))"></div>
 <div class="row"><label>Гучність вдень</label><input type="range" min="0" max="100" data-k="vday"><output></output></div>
 <div class="row"><label>Гучність вночі</label><input type="range" min="0" max="100" data-k="vnight"><output></output></div>
+<div class="row"><label>Ніч з / до</label><input type="time" id="night_from" onchange="busy.night=Date.now();setv('night_from',tmin(this.value))"> — <input type="time" id="night_to" onchange="busy.night=Date.now();setv('night_to',tmin(this.value))"></div>
+<div class="row"><label>Нічний режим</label><input type="checkbox" id="night_on" onchange="busy.night=Date.now();setv('night_on',this.checked?1:0)"> <span id="night_now" class="note"></span></div>
 <div class="row"><label>Яскравість</label><input type="range" min="0" max="100" data-k="brightness"><output></output></div>
 <div class="row"><label>Контраст</label><input type="range" min="0" max="100" step="5" data-k="contrast"><output></output></div>
 <div class="row"><label>VCOM</label><input type="range" min="0" max="63" data-k="vcom"><output></output></div>
