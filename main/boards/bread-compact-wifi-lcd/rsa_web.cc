@@ -241,6 +241,12 @@ esp_err_t StatusGet(httpd_req_t* req) {
         }
     }
     cJSON_AddNumberToObject(j, "day_from", RsaPrefs::day_from);
+    cJSON_AddNumberToObject(j, "night_on", RsaPrefs::night_on.load());
+    cJSON_AddNumberToObject(j, "night_from", RsaPrefs::night_from.load());
+    cJSON_AddNumberToObject(j, "night_to", RsaPrefs::night_to.load());
+    cJSON_AddNumberToObject(j, "vday", RsaPrefs::vol_day.load());
+    cJSON_AddNumberToObject(j, "vnight", RsaPrefs::vol_night.load());
+    cJSON_AddNumberToObject(j, "night_now", RsaPrefs::night_active.load());
     cJSON_AddNumberToObject(j, "day_to", RsaPrefs::day_to);
     cJSON_AddNumberToObject(j, "dim_s", RsaPrefs::dim_s);
     cJSON_AddNumberToObject(j, "off_s", RsaPrefs::off_s);
@@ -423,6 +429,12 @@ esp_err_t SetPost(httpd_req_t* req) {
         s.SetInt("mic2_try", 0);
     } else if (key == "heroine") {
         if (g_rsa_set_heroine) g_rsa_set_heroine(v);
+    } else if (key == "night_on" || key == "night_from" || key == "night_to") {
+        RsaPrefs::SetNight(key.c_str(), v);
+    } else if (key == "vday") {
+        RsaPrefs::SetNight("vol_day", v);
+    } else if (key == "vnight") {
+        RsaPrefs::SetNight("vol_night", v);
     } else if (key == "hpf") {
         if (auto codec = RsaCodec()) codec->SetHpfHz(v);
     } else if (key == "aec") {

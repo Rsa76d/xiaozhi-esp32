@@ -582,6 +582,21 @@ private:
             if (lt.tm_year < 2025 - 1900) {
                 return;  // time not synced yet
             }
+            // v71: night mode - switch between day and night volume at the window edges
+            if (RsaPrefs::night_on.load()) {
+                const int night = RsaPrefs::InNight(lt.tm_hour * 60 + lt.tm_min) ? 1 : 0;
+                if (night != RsaPrefs::night_active.load()) {
+                    RsaPrefs::night_active = night;
+                    const int vol = night ? RsaPrefs::vol_night.load() : RsaPrefs::vol_day.load();
+                    Application::GetInstance().Schedule([vol, night]() {
+                        auto codec = Board::GetInstance().GetAudioCodec();
+                        if (codec && codec->output_volume() != vol) codec->SetOutputVolume(vol);
+                        ESP_LOGI(TAG, "rsa: night mode -> %s, volume %d", night ? "night" : "day", vol);
+                    });
+                }
+            } else {
+                RsaPrefs::night_active = -1;
+            }
             const bool is_day = RsaPrefs::IsDay(lt.tm_hour);
             const char* want = is_day ? "light" : "dark";
             auto current = self->display_->GetTheme();

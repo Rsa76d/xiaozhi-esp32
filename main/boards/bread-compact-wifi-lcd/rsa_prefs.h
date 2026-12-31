@@ -4,6 +4,7 @@
 #include "settings.h"
 #include "engines/rsa_afe_hooks.h"
 #include "rsa_audio_stats.h"
+#include "rsa_codec.h"
 
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
@@ -11,9 +12,22 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 
 class RsaPrefs {
 public:
+    // v71: night mode - separate day / night volume, night window in minutes since midnight
+    static inline std::atomic<int> night_on{0};
+    static inline std::atomic<int> night_from{23 * 60};
+    static inline std::atomic<int> night_to{7 * 60};
+    static inline std::atomic<int> vol_day{70};
+    static inline std::atomic<int> vol_night{30};
+    static inline std::atomic<int> night_active{-1};  // -1 unknown, 0 day, 1 night
+    static bool InNight(int minutes) {
+        const int f = night_from, t = night_to;
+        if (f == t) return false;
+        return f < t ? (minutes >= f && minutes < t) : (minutes >= f || minutes < t);
+    }
     // Day theme hours [day_from, day_to). Applied live.
     static inline std::atomic<int> day_from{7};
     static inline std::atomic<int> day_to{20};
@@ -38,6 +52,20 @@ public:
         mic_agc = s.GetInt("mic_agc", 0) != 0;
         wake_thr = s.GetInt("wake_thr_a", 0);
         RsaAudio::prebuffer_ms = std::clamp<int>(s.GetInt("buf_ms", 180), 0, 600);
+        night_on = s.GetInt("night_on", 0) != 0;
+        night_from = std::clamp<int>(s.GetInt("night_from", 23 * 60), 0, 1439);
+        night_to = std::clamp<int>(s.GetInt("night_to", 7 * 60), 0, 1439);
+        vol_day = std::clamp<int>(s.GetInt("vol_day", 70), 0, 100);
+        vol_night = std::clamp<int>(s.GetInt("vol_night", 30), 0, 100);
+        g_rsa_on_volume = [](int v) {
+            // a volume change while night mode is on becomes the volume of the current period
+            const int a = night_active.load();
+            if (!night_on.load() || a < 0) return;
+            auto& slot = a ? vol_night : vol_day;
+            if (slot.load() == v) return;
+            slot = v;
+            Settings("rsa", true).SetInt(a ? "vol_night" : "vol_day", v);
+        };
         RsaAudio::barge_in = s.GetInt("barge", 1) != 0;
         RsaAudio::duck_db = std::clamp<int>(s.GetInt("duck_db", 0), 0, 24);
         RsaAudio::aec_mode = std::clamp<int>(s.GetInt("aec_mode", 1), 0, 2);
@@ -46,6 +74,23 @@ public:
     static void SetBufferMs(int ms) {
         RsaAudio::prebuffer_ms = std::clamp(ms, 0, 600);
         Settings("rsa", true).SetInt("buf_ms", RsaAudio::prebuffer_ms);
+    }
+    // v71 night mode setters; night_active = -1 makes the board timer re-apply the volume
+    static void SetNight(const char* key, int v) {
+        Settings s("rsa", true);
+        if (!strcmp(key, "night_on")) {
+            night_on = v != 0;
+            s.SetInt(key, night_on);
+        } else if (!strcmp(key, "night_from") || !strcmp(key, "night_to")) {
+            v = std::clamp(v, 0, 1439);
+            (key[6] == 'f' ? night_from : night_to) = v;
+            s.SetInt(key, v);
+        } else if (!strcmp(key, "vol_day") || !strcmp(key, "vol_night")) {
+            v = std::clamp(v, 0, 100);
+            (key[4] == 'd' ? vol_day : vol_night) = v;
+            s.SetInt(key, v);
+        }
+        night_active = -1;
     }
     static void SetAecMode(int m) {  // v69: 0 off, 1 on, 2 only while speaking
         RsaAudio::aec_mode = std::clamp(m, 0, 2);

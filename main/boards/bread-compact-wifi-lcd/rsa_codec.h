@@ -9,6 +9,9 @@
 #endif
 #include "settings.h"
 
+// v71: set by RsaPrefs (night mode), called on every output volume change
+inline void (*g_rsa_on_volume)(int volume) = nullptr;
+
 #include <esp_ae_eq.h>
 #include <esp_log.h>
 
@@ -151,6 +154,12 @@ protected:
         }
         in_level.store(PeakToPercent(peak), std::memory_order_relaxed);
         return n;
+    }
+
+    // v71: report volume changes (night mode keeps day / night volumes)
+    void SetOutputVolume(int volume) override {
+        Base::SetOutputVolume(volume);
+        if (g_rsa_on_volume) g_rsa_on_volume(volume);
     }
 
     int Write(const int16_t* data, int samples) override {

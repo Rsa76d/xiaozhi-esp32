@@ -182,6 +182,9 @@ bool HaMqtt::Connect() {
     mqtt_->Subscribe(base_ + "/duck/set");   // v65
     mqtt_->Subscribe(base_ + "/aec/set");    // v69
     mqtt_->Subscribe(base_ + "/hpf/set");    // v70
+    for (const char* k : {"night_on", "night_from", "night_to", "vol_day", "vol_night"}) {  // v71
+        mqtt_->Subscribe(base_ + "/" + k + "/set");
+    }
     if (RsaMic2Flag() >= 0) mqtt_->Subscribe(base_ + "/mic2/set");
     for (int i = 0; i < RsaSimplexCodec::kEqBands; i++) mqtt_->Subscribe(base_ + "/eq" + std::to_string(i) + "/set");
     mqtt_->Subscribe("homeassistant/status");
@@ -227,6 +230,20 @@ void HaMqtt::HandleMessage(const std::string& topic, const std::string& payload)
         const bool on = payload == "ON";
         const bool ns = topic == base_ + "/mic_ns/set";
         app.Schedule([on, ns]() { ns ? RsaPrefs::SetNs(on) : RsaPrefs::SetAgc(on); });
+    } else if (topic == base_ + "/night_on/set") {
+        const int on = payload == "ON";
+        app.Schedule([on]() { RsaPrefs::SetNight("night_on", on); });
+    } else if (topic == base_ + "/night_from/set" || topic == base_ + "/night_to/set") {
+        int h = 0, m = 0;
+        if (sscanf(payload.c_str(), "%d:%d", &h, &m) == 2 && h >= 0 && h < 24 && m >= 0 && m < 60) {
+            const bool from = topic == base_ + "/night_from/set";
+            const int v = h * 60 + m;
+            app.Schedule([from, v]() { RsaPrefs::SetNight(from ? "night_from" : "night_to", v); });
+        }
+    } else if (topic == base_ + "/vol_day/set" || topic == base_ + "/vol_night/set") {
+        const bool day = topic == base_ + "/vol_day/set";
+        const int v = atoi(payload.c_str());
+        app.Schedule([day, v]() { RsaPrefs::SetNight(day ? "vol_day" : "vol_night", v); });
     } else if (topic == base_ + "/hpf/set") {
         for (int i = 0; i < 5; i++) {
             if (payload == kHpfNames[i]) {
@@ -431,6 +448,34 @@ void HaMqtt::PublishDiscovery() {
         send("select", "mic_hpf", c);
     }
 
+    // v71: night mode
+    c = entity("switch", "night_on", "Night mode", "mdi:weather-night");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/night_on").c_str());
+    cJSON_AddStringToObject(c, "command_topic", (base_ + "/night_on/set").c_str());
+    send("switch", "night_on", c);
+    for (int i = 0; i < 2; i++) {
+        const char* id = i ? "night_to" : "night_from";
+        c = entity("text", id, i ? "Night until" : "Night from", i ? "mdi:weather-sunset-up" : "mdi:weather-sunset-down");
+        cJSON_AddStringToObject(c, "state_topic", (base_ + "/" + id).c_str());
+        cJSON_AddStringToObject(c, "command_topic", (base_ + "/" + id + "/set").c_str());
+        cJSON_AddStringToObject(c, "pattern", "^([01][0-9]|2[0-3]):[0-5][0-9]$");
+        cJSON_AddNumberToObject(c, "min", 5);
+        cJSON_AddNumberToObject(c, "max", 5);
+        send("text", id, c);
+    }
+    for (int i = 0; i < 2; i++) {
+        const char* id = i ? "vol_night" : "vol_day";
+        c = entity("number", id, i ? "Volume at night" : "Volume by day", i ? "mdi:volume-low" : "mdi:volume-high");
+        cJSON_AddStringToObject(c, "state_topic", (base_ + "/" + id).c_str());
+        cJSON_AddStringToObject(c, "command_topic", (base_ + "/" + id + "/set").c_str());
+        cJSON_AddNumberToObject(c, "min", 0);
+        cJSON_AddNumberToObject(c, "max", 100);
+        cJSON_AddNumberToObject(c, "step", 1);
+        cJSON_AddStringToObject(c, "unit_of_measurement", "%");
+        cJSON_AddStringToObject(c, "mode", "slider");
+        send("number", id, c);
+    }
+
     c = entity("number", "duck", "Mic ducking while speaking (max)", "mdi:microphone-minus");
     cJSON_AddStringToObject(c, "state_topic", (base_ + "/duck").c_str());
     cJSON_AddStringToObject(c, "command_topic", (base_ + "/duck/set").c_str());
@@ -561,6 +606,16 @@ void HaMqtt::PublishExtras() {
     Pub("barge", RsaAudio::barge_in.load() ? "ON" : "OFF");
     Pub("duck", std::to_string(RsaAudio::duck_db.load()));
     Pub("aec", kAecModeNames[std::clamp(RsaAudio::aec_mode.load(), 0, 2)]);
+    {  // v71
+        char t[24];
+        Pub("night_on", RsaPrefs::night_on.load() ? "ON" : "OFF");
+        snprintf(t, sizeof(t), "%02d:%02d", RsaPrefs::night_from.load() / 60, RsaPrefs::night_from.load() % 60);
+        Pub("night_from", t);
+        snprintf(t, sizeof(t), "%02d:%02d", RsaPrefs::night_to.load() / 60, RsaPrefs::night_to.load() % 60);
+        Pub("night_to", t);
+        Pub("vol_day", std::to_string(RsaPrefs::vol_day.load()));
+        Pub("vol_night", std::to_string(RsaPrefs::vol_night.load()));
+    }
     if (auto codec = RsaCodec()) {
         for (int i = 0; i < 5; i++) {
             if (RsaSimplexCodec::kHpfChoices[i] == codec->hpf_hz()) Pub("hpf", kHpfNames[i]);
@@ -659,6 +714,8 @@ void HaMqtt::Run() {
 
         {  // v64: barge-in / second mic / EQ, published when anything changes
             int h = RsaCodec() ? RsaCodec()->hpf_hz() : 0;
+            h = h * 131 + RsaPrefs::night_on.load() * 7 + RsaPrefs::night_from.load() * 3 + RsaPrefs::night_to.load() * 11 +
+                RsaPrefs::vol_day.load() * 13 + RsaPrefs::vol_night.load() * 17;
             h = h * 7 + ((RsaAudio::aec_mode.load() * 25 + RsaAudio::duck_db.load()) * 2 + RsaAudio::barge_in.load()) * 3 + RsaMic2Flag();
             if (auto codec = RsaCodec()) {
                 for (int g : codec->GetEq()) h = h * 31 + g + 12;

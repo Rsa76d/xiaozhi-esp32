@@ -39,6 +39,10 @@ progress{width:100%}
 
 <section><h2>Керування</h2>
 <div class="row"><label>Гучність</label><input type="range" min="0" max="100" data-k="volume"><output></output></div>
+<div class="row"><label>Нічний режим</label><input type="checkbox" id="night_on" onchange="busy.night=Date.now();setv('night_on',this.checked?1:0)"> <span id="night_now" class="note"></span></div>
+<div class="row"><label>Ніч з / до</label><input type="time" id="night_from" onchange="busy.night=Date.now();setv('night_from',tmin(this.value))"> — <input type="time" id="night_to" onchange="busy.night=Date.now();setv('night_to',tmin(this.value))"></div>
+<div class="row"><label>Гучність вдень</label><input type="range" min="0" max="100" data-k="vday"><output></output></div>
+<div class="row"><label>Гучність вночі</label><input type="range" min="0" max="100" data-k="vnight"><output></output></div>
 <div class="row"><label>Яскравість</label><input type="range" min="0" max="100" data-k="brightness"><output></output></div>
 <div class="row"><label>Контраст</label><input type="range" min="0" max="100" step="5" data-k="contrast"><output></output></div>
 <div class="row"><label>VCOM</label><input type="range" min="0" max="63" data-k="vcom"><output></output></div>
@@ -163,6 +167,8 @@ function pw(){return $('pw').value||'robik'}
 async function post(u,body,pass){const h={};if(pass)h['X-Pass']=pw();if(body)h['Content-Type']='application/x-www-form-urlencoded';
  const r=await fetch(u,{method:'POST',headers:h,body});return r.text()}
 function setv(k,v){return post('/api/set?k='+k+'&v='+v)}
+function tmin(t){const p=(t||'0:0').split(':');return (+p[0])*60+(+p[1])}
+function thm(m){return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')}
 async function setMic2(v){busy.m2=Date.now();await setv('mic2',v);msg((v?'Два мікрофони':'Один мікрофон')+' — перезавантажую');setTimeout(()=>post('/api/reboot'),500)}
 async function setMhz(v){busy.mhz=Date.now();await setv('lcd_mhz',v);msg('Частота '+v+' МГц — перезавантажую');setTimeout(()=>post('/api/reboot'),500)}
 function fmtUp(s){const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return (d?d+' д ':'')+h+' год '+m+' хв'}
@@ -173,7 +179,7 @@ async function poll(){if(uploading)return;try{const s=await (await fetch('/api/s
  $('tleft').textContent=s.timer?'Залишилось '+s.timer:'Таймер не запущено';
  $('ver').textContent=s.version;$('fwv').textContent=s.version;$('state').textContent=s.state;$('wifi').textContent=s.ssid+' ('+s.rssi+' dBm)';$('ip').textContent=s.ip;
  $('up').textContent=fmtUp(s.uptime);$('mem').textContent=Math.round(s.heap/1024)+' КБ RAM (мін. '+Math.round(s.heap_min/1024)+', блок '+Math.round(s.heap_blk/1024)+'), '+Math.round(s.psram/1024)+' КБ PSRAM';$('mem').style.color=s.heap_min<20480?'#ff4d4d':(s.heap_min<30720?'#ffcc33':'');
- $('ml').style.width=(s.mic_level||0)+'%';if(!busy.ns)$('ns').checked=!!s.mic_ns;$('gnet').textContent=s.gap_net;$('wk_on').textContent=s.wk_on?'так':'ні';$('wk_sp').textContent=s.wk_speech;$('wk_det').textContent=s.wk_det;if(s.wk_fps>=0)$('wk_fps').textContent=s.wk_fps+' кадр/с';if(s.hpf!==undefined){$('hpfw').style.display='';if(!(busy.hpf&&Date.now()-busy.hpf<3000))$('hpf').value=s.hpf}if(s.aec!==undefined&&!(busy.aec&&Date.now()-busy.aec<3000))$('aec').value=s.aec;$('gcpu').textContent=s.gap_cpu;$('barge').checked=!!s.barge;if(!busy.agc)$('agc').checked=!!s.mic_agc;$('sl').style.width=(s.spk_level||0)+'%';
+ $('ml').style.width=(s.mic_level||0)+'%';if(!busy.ns)$('ns').checked=!!s.mic_ns;$('gnet').textContent=s.gap_net;$('wk_on').textContent=s.wk_on?'так':'ні';$('wk_sp').textContent=s.wk_speech;$('wk_det').textContent=s.wk_det;if(s.wk_fps>=0)$('wk_fps').textContent=s.wk_fps+' кадр/с';if(s.night_on!==undefined&&!(busy.night&&Date.now()-busy.night<3000)){$('night_on').checked=!!s.night_on;$('night_from').value=thm(s.night_from);$('night_to').value=thm(s.night_to);$('night_now').textContent=s.night_on?(s.night_now==1?'зараз ніч':(s.night_now==0?'зараз день':'')):''}if(s.hpf!==undefined){$('hpfw').style.display='';if(!(busy.hpf&&Date.now()-busy.hpf<3000))$('hpf').value=s.hpf}if(s.aec!==undefined&&!(busy.aec&&Date.now()-busy.aec<3000))$('aec').value=s.aec;$('gcpu').textContent=s.gap_cpu;$('barge').checked=!!s.barge;if(!busy.agc)$('agc').checked=!!s.mic_agc;$('sl').style.width=(s.spk_level||0)+'%';
  document.querySelectorAll('input[data-k]').forEach(el=>{const k=el.dataset.k;if(s[k]===undefined){el.parentElement.style.display='none';return}
   if(s[k+'_max']!==undefined)el.max=s[k+'_max'];if(!busy[k]||Date.now()-busy[k]>3000){el.value=s[k];el.nextElementSibling.textContent=s[k]}});
  if(s.lcd_mhz){$('mhzw').style.display='';if(!busy.mhz)$('mhz').value=s.lcd_mhz}
