@@ -640,7 +640,7 @@ void RsaWeb::Start() {
     config.server_port = 80;
     config.ctrl_port = 32780;
     config.max_uri_handlers = 20;
-    config.stack_size = 6144;
+    config.stack_size = 4096;
     config.max_open_sockets = 4;  // lwIP sockets are shared with xiaozhi + MQTT
     config.lru_purge_enable = true;
     config.recv_wait_timeout = 10;

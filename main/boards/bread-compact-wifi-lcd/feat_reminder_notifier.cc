@@ -51,7 +51,7 @@ namespace reminder {
 
 void StartNotifier() {
     if (task_handle != nullptr) return;
-    if (xTaskCreate(NotifierTask, "reminder_notify", 4096, nullptr, 3, &task_handle) != pdPASS) {
+    if (xTaskCreate(NotifierTask, "reminder_notify", 3072, nullptr, 3, &task_handle) != pdPASS) {
         task_handle = nullptr;
         ESP_LOGE(TAG, "Failed to start the reminder task");
     }

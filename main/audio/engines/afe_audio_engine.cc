@@ -270,6 +270,8 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
     if (afe_iface_ != nullptr) {
         afe_data_ = afe_iface_->create_from_config(afe_config);
     }
+    // v76: the AFE may drop NS (e.g. 2-mic SR pipeline); then don't toggle it at all
+    g_rsa_ns_built = g_rsa_ns_built && afe_config->ns_init;
     afe_config_free(afe_config);
 
     if (afe_iface_ == nullptr || afe_data_ == nullptr) {
@@ -485,10 +487,16 @@ void AfeAudioEngine::ApplyAfeControls() {
         RsaWakeStats::wakenet_on = (bits & kWakeWordEnabled) != 0;
     }
     if (g_rsa_ns_built && afe_iface_->enable_ns && afe_iface_->disable_ns) {
-        if (g_rsa_ns_want.load() && !(bits & kWakeWordEnabled)) {
-            afe_iface_->enable_ns(afe_data_);
-        } else {
-            afe_iface_->disable_ns(afe_data_);
+        // v76: call only on a change (each call logged "NS is not initialized" when absent)
+        static int ns_last = -1;
+        const int ns_on = (g_rsa_ns_want.load() && !(bits & kWakeWordEnabled)) ? 1 : 0;
+        if (ns_on != ns_last) {
+            ns_last = ns_on;
+            if (ns_on) {
+                afe_iface_->enable_ns(afe_data_);
+            } else {
+                afe_iface_->disable_ns(afe_data_);
+            }
         }
     }
     if (codec_->input_reference()) {
