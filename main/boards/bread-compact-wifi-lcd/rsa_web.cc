@@ -199,6 +199,9 @@ esp_err_t StatusGet(httpd_req_t* req) {
     cJSON_AddNumberToObject(j, "uptime", esp_timer_get_time() / 1000000);
     cJSON_AddNumberToObject(j, "heap", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(j, "psram", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    // v67: lowest free internal RAM since boot and the largest free block right now
+    cJSON_AddNumberToObject(j, "heap_min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(j, "heap_blk", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     if (auto codec = board.GetAudioCodec()) {
         cJSON_AddNumberToObject(j, "volume", codec->output_volume());
     }

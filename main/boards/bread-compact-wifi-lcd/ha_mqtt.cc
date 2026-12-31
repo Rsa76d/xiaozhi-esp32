@@ -19,6 +19,7 @@
 #include <lvgl.h>
 #include <esp_app_desc.h>
 #include <esp_log.h>
+#include <esp_heap_caps.h>
 #include <freertos/task.h>
 
 #include <algorithm>
@@ -466,6 +467,21 @@ void HaMqtt::PublishDiscovery() {
     cJSON_AddStringToObject(c, "command_topic", (base_ + "/wake/press").c_str());
     send("button", "wake", c);
 
+    // v67: free internal RAM, now and the lowest since boot
+    c = entity("sensor", "ram_free", "Free RAM", "mdi:memory");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/ram_free").c_str());
+    cJSON_AddStringToObject(c, "unit_of_measurement", "KB");
+    cJSON_AddStringToObject(c, "state_class", "measurement");
+    cJSON_AddStringToObject(c, "entity_category", "diagnostic");
+    send("sensor", "ram_free", c);
+
+    c = entity("sensor", "ram_min", "Free RAM minimum", "mdi:memory-arrow-down");
+    cJSON_AddStringToObject(c, "state_topic", (base_ + "/ram_min").c_str());
+    cJSON_AddStringToObject(c, "unit_of_measurement", "KB");
+    cJSON_AddStringToObject(c, "state_class", "measurement");
+    cJSON_AddStringToObject(c, "entity_category", "diagnostic");
+    send("sensor", "ram_min", c);
+
     c = entity("sensor", "last_user", "Last phrase (user)", "mdi:account");
     cJSON_AddStringToObject(c, "state_topic", (base_ + "/user").c_str());
     send("sensor", "last_user", c);
@@ -631,6 +647,10 @@ void HaMqtt::Run() {
                     last_wake = w;
                     Pub("wake_engine", w);
                 }
+            }
+            if (tick % 60 == 0) {  // v67: every ~30 s
+                Pub("ram_free", std::to_string(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+                Pub("ram_min", std::to_string(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024));
             }
             if (tick % 20 == 0) {
                 std::string ip = WifiManager::GetInstance().GetIpAddress();
